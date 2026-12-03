@@ -22,7 +22,7 @@
 ## اجرای سرور رله اختصاصی (Node.js / Docker)
 
 ```bash
-npm install
+npm install --legacy-peer-deps
 npm run build
 NODE_ENV=production PORT=3000 npm start
 ```
