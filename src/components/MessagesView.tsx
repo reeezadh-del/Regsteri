@@ -1,8 +1,12 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {
   ArrowUp,
+  Bell,
+  Check,
   ChevronLeft,
   ChevronRight,
+  CircleEllipsis,
+  Copy,
   Phone,
   RefreshCw,
   Search,
@@ -13,7 +17,7 @@ import {
 } from 'lucide-react';
 import type {BridgeContact, SimCardInfo, SimSlot, SmsMessage} from '../types/bridge';
 import {
-  formatPersianDateTime,
+  formatCompactThreadTime,
   formatPersianTime,
   getAvatarColorClass,
   getAvatarInitial,
@@ -29,12 +33,55 @@ interface MessagesViewProps {
   hasMoreAndroidMessages?: boolean;
   initialSelectedNumber?: string | null;
   composeSignal?: number;
+  notifPermission?: NotificationPermission | 'unsupported';
+  onRequestNotificationPermission?: () => void;
   onClearInitialSelected?: () => void;
   onThreadOpenChange?: (isOpen: boolean) => void;
   onSendSms: (to: string, body: string, contactName?: string, simSlot?: SimSlot) => void;
   onMarkRead: (threadNumber: string) => void;
   onDialNumber: (number: string, contactName?: string, simSlot?: SimSlot) => void;
   onSyncMessages?: (loadMore?: boolean) => void;
+}
+
+function SimBadgeIcon({
+  slot,
+  size = 'sm',
+  tinted = false,
+}: {
+  slot: SimSlot;
+  size?: 'sm' | 'md';
+  tinted?: boolean;
+}) {
+  const width = size === 'md' ? 16 : 11;
+  const height = size === 'md' ? 19 : 13;
+  const colorClass = tinted
+    ? slot === 2
+      ? 'text-[#34C759]'
+      : 'text-[#8B6BFF]'
+    : 'text-zinc-500 dark:text-zinc-400';
+
+  return (
+    <span className={`inline-flex items-center gap-0.5 shrink-0 ${colorClass}`} dir="ltr">
+      <svg
+        width={width}
+        height={height}
+        viewBox="0 0 14 17"
+        fill="none"
+        aria-hidden="true"
+        className="shrink-0"
+      >
+        <path
+          d="M4.5 1H11.5C12.6 1 13.5 1.9 13.5 3V14C13.5 15.1 12.6 16 11.5 16H2.5C1.4 16 0.5 15.1 0.5 14V5L4.5 1Z"
+          fill="currentColor"
+          fillOpacity={tinted ? 0.95 : 0.85}
+        />
+        <rect x="3" y="7" width="8" height="6" rx="1" fill="white" fillOpacity="0.22" />
+      </svg>
+      <span className={`${size === 'md' ? 'text-[13px] font-bold' : 'text-[11px] font-medium'} tabular-nums`}>
+        {slot}
+      </span>
+    </span>
+  );
 }
 
 interface ThreadSummary {
@@ -54,6 +101,8 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
   hasMoreAndroidMessages = true,
   initialSelectedNumber,
   composeSignal = 0,
+  notifPermission,
+  onRequestNotificationPermission,
   onClearInitialSelected,
   onThreadOpenChange,
   onSendSms,
@@ -69,6 +118,8 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
   const [composeOpen, setComposeOpen] = useState(false);
   const [composeTo, setComposeTo] = useState('');
   const [composeBody, setComposeBody] = useState('');
+  const [threadMenuOpen, setThreadMenuOpen] = useState(false);
+  const [copiedNumber, setCopiedNumber] = useState(false);
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
@@ -92,6 +143,8 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
 
   useEffect(() => {
     onThreadOpenChange?.(Boolean(selectedNumber));
+    setThreadMenuOpen(false);
+    setCopiedNumber(false);
   }, [selectedNumber, onThreadOpenChange]);
 
   const threads = useMemo<ThreadSummary[]>(() => {
@@ -192,13 +245,20 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
     setComposeOpen(false);
   };
 
-  const statusLabel = (msg: SmsMessage) => {
-    const simTag = msg.simSlot ? ` · سیم ${msg.simSlot === 1 ? '۱' : '۲'}` : '';
-    if (msg.direction === 'incoming') return `دریافتی${simTag}`;
-    if (msg.status === 'queued') return `در صف ارسال${simTag}`;
-    if (msg.status === 'sent') return `تحویل به اندروید${simTag}`;
-    if (msg.status === 'failed') return `ناموفق${simTag}`;
-    return `ارسال شده${simTag}`;
+  const outgoingStatusText = (msg: SmsMessage) => {
+    if (msg.status === 'queued') return 'در صف ارسال';
+    if (msg.status === 'failed') return 'ناموفق';
+    return 'ارسال شد';
+  };
+
+  const handleCopyThreadNumber = async (num: string) => {
+    try {
+      await navigator.clipboard.writeText(num);
+      setCopiedNumber(true);
+      setTimeout(() => setCopiedNumber(false), 1800);
+    } catch {
+      // Ignore clipboard failures
+    }
   };
 
   return (
@@ -277,17 +337,30 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
               </button>
             </div>
 
-            {onSyncMessages && (
-              <button
-                type="button"
-                disabled={!androidOnline || syncingMessages}
-                onClick={() => onSyncMessages(false)}
-                className="text-xs font-medium text-[#6D38FF] dark:text-[#9D7BFF] disabled:opacity-40 inline-flex items-center gap-1 py-1 px-2 rounded-lg hover:bg-[#6D38FF]/10 whitespace-nowrap"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${syncingMessages ? 'animate-spin' : ''}`} />
-                <span>بارگذاری</span>
-              </button>
-            )}
+            <div className="flex items-center gap-1.5">
+              {notifPermission === 'default' && onRequestNotificationPermission && (
+                <button
+                  type="button"
+                  onClick={onRequestNotificationPermission}
+                  className="text-xs font-medium text-[#6D38FF] dark:text-[#9D7BFF] inline-flex items-center gap-1 py-1 px-2.5 rounded-full bg-[#6D38FF]/10 hover:bg-[#6D38FF]/15 whitespace-nowrap"
+                >
+                  <Bell className="w-3.5 h-3.5" />
+                  <span>اعلان پیام</span>
+                </button>
+              )}
+
+              {onSyncMessages && (
+                <button
+                  type="button"
+                  disabled={!androidOnline || syncingMessages}
+                  onClick={() => onSyncMessages(false)}
+                  className="text-xs font-medium text-[#6D38FF] dark:text-[#9D7BFF] disabled:opacity-40 inline-flex items-center gap-1 py-1 px-2 rounded-lg hover:bg-[#6D38FF]/10 whitespace-nowrap"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${syncingMessages ? 'animate-spin' : ''}`} />
+                  <span>بارگذاری</span>
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
@@ -399,58 +472,131 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
         </div>
       </div>
 
-      {/* iOS 26 Messages Active Conversation */}
+      {/* iOS 26 Messages Active Conversation (Matched to Dark/Light Liquid Glass Screenshot) */}
       <div
-        className={`flex flex-col h-full bg-white dark:bg-black ${
-          selectedNumber ? 'flex min-h-[calc(100vh-80px)] md:min-h-0' : 'hidden lg:flex'
+        className={`relative flex flex-col bg-white dark:bg-black overflow-hidden ${
+          selectedNumber ? 'flex h-[100dvh] lg:h-full' : 'hidden lg:flex h-full'
         }`}
       >
         {activeThread ? (
           <>
-            <div className="px-4 sm:px-6 py-3 border-b border-zinc-200/70 dark:border-zinc-800 bg-white/85 dark:bg-zinc-950/85 backdrop-blur-xl flex items-center justify-between gap-4 sticky top-0 z-20">
-              <div className="flex items-center gap-2.5 min-w-0">
+            {/* Floating Frosted Glass Header */}
+            <div className="absolute top-0 inset-x-0 z-20 px-3.5 sm:px-5 pt-3 pb-5 bg-gradient-to-b from-white/95 via-white/80 to-transparent dark:from-black/95 dark:via-black/75 dark:to-transparent backdrop-blur-[10px] pointer-events-none">
+              <div className="flex items-center justify-between gap-2">
+                {/* Circular Frosted Back Button */}
                 <button
                   type="button"
                   onClick={() => setSelectedNumber(null)}
-                  className="lg:hidden min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full bg-[#F2F2F7] dark:bg-[#1C1C1E] text-[#6D38FF] dark:text-[#9D7BFF]"
-                  aria-label="بازگشت"
+                  className="pointer-events-auto lg:invisible w-11 h-11 rounded-full bg-[#F2F2F7]/85 dark:bg-white/[0.12] backdrop-blur-2xl border border-black/[0.06] dark:border-white/[0.12] shadow-[0_6px_20px_rgba(0,0,0,0.12)] flex items-center justify-center text-zinc-900 dark:text-white active:scale-95 transition-transform shrink-0"
+                  aria-label="بازگشت به پیام‌ها"
                 >
                   <ChevronRight className="w-5 h-5" />
                 </button>
 
-                <div
-                  className={`w-10 h-10 rounded-full ${getAvatarColorClass(
-                    activeThread.contactName || activeThread.threadNumber
-                  )} text-white flex items-center justify-center shrink-0 text-sm font-semibold`}
+                {/* Centered Contact Title */}
+                <button
+                  type="button"
+                  onClick={() => setThreadMenuOpen((v) => !v)}
+                  className="pointer-events-auto min-w-0 px-2 py-1 rounded-full text-center hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
                 >
-                  {getAvatarInitial(activeThread.contactName || activeThread.threadNumber) || (
-                    <User className="w-4 h-4" />
-                  )}
-                </div>
-
-                <div className="min-w-0">
-                  <h3 className="text-sm font-bold text-zinc-900 dark:text-white truncate">
+                  <h3 className="text-base font-bold text-zinc-900 dark:text-white truncate max-w-[200px] sm:max-w-[300px]">
                     {activeThread.contactName || activeThread.threadNumber}
                   </h3>
-                  {activeThread.contactName && (
-                    <div dir="ltr" className="text-[11px] font-mono-tabular text-zinc-500 dark:text-zinc-400">
-                      {activeThread.threadNumber}
+                </button>
+
+                {/* Twin Frosted Action Capsule (Call + More) */}
+                <div className="pointer-events-auto relative h-11 px-1.5 rounded-full bg-[#F2F2F7]/85 dark:bg-white/[0.12] backdrop-blur-2xl border border-black/[0.06] dark:border-white/[0.12] shadow-[0_6px_20px_rgba(0,0,0,0.12)] flex items-center gap-0.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onDialNumber(activeThread.threadNumber, activeThread.contactName, selectedSim)
+                    }
+                    aria-label={`تماس با سیم ${selectedSim === 1 ? '۱' : '۲'}`}
+                    className="w-9 h-9 rounded-full flex items-center justify-center text-[#6D38FF] dark:text-[#9D7BFF] hover:bg-black/5 dark:hover:bg-white/10 active:scale-95 transition-all"
+                  >
+                    <Phone className="w-[18px] h-[18px]" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setThreadMenuOpen((v) => !v)}
+                    aria-label="گزینه‌های گفتگو"
+                    className="w-9 h-9 rounded-full flex items-center justify-center text-[#6D38FF] dark:text-[#9D7BFF] hover:bg-black/5 dark:hover:bg-white/10 active:scale-95 transition-all"
+                  >
+                    <CircleEllipsis className="w-[19px] h-[19px]" />
+                  </button>
+
+                  {threadMenuOpen && (
+                    <div className="absolute left-0 top-13 w-56 rounded-2xl bg-white/95 dark:bg-[#1C1C1E]/95 backdrop-blur-2xl border border-zinc-200/80 dark:border-zinc-800 shadow-2xl p-1.5 text-right z-30">
+                      <div className="px-3 py-2 border-b border-zinc-100 dark:border-zinc-800/80">
+                        <div className="text-[11px] text-zinc-500 dark:text-zinc-400">شماره مخاطب</div>
+                        <div className="mt-0.5 flex items-center justify-between gap-2">
+                          <span dir="ltr" className="text-xs font-mono-tabular text-zinc-900 dark:text-zinc-100">
+                            {activeThread.threadNumber}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyThreadNumber(activeThread.threadNumber)}
+                            className="p-1.5 rounded-lg text-[#6D38FF] dark:text-[#9D7BFF] hover:bg-[#6D38FF]/10"
+                            aria-label="کپی شماره"
+                          >
+                            {copiedNumber ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                          </button>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedSim(1);
+                          setThreadMenuOpen(false);
+                          onDialNumber(activeThread.threadNumber, activeThread.contactName, 1);
+                        }}
+                        className="w-full px-3 py-2.5 rounded-xl text-xs font-medium text-zinc-800 dark:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-white/10 flex items-center justify-between"
+                      >
+                        <span>تماس با {sim1Short}</span>
+                        <Phone className="w-3.5 h-3.5 text-[#6D38FF]" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedSim(2);
+                          setThreadMenuOpen(false);
+                          onDialNumber(activeThread.threadNumber, activeThread.contactName, 2);
+                        }}
+                        className="w-full px-3 py-2.5 rounded-xl text-xs font-medium text-zinc-800 dark:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-white/10 flex items-center justify-between"
+                      >
+                        <span>تماس با {sim2Short}</span>
+                        <Phone className="w-3.5 h-3.5 text-[#34C759]" />
+                      </button>
+
+                      {onSyncMessages && (
+                        <button
+                          type="button"
+                          disabled={!androidOnline || syncingMessages}
+                          onClick={() => {
+                            setThreadMenuOpen(false);
+                            onSyncMessages(false);
+                          }}
+                          className="w-full px-3 py-2.5 rounded-xl text-xs font-medium text-zinc-800 dark:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-white/10 disabled:opacity-40 flex items-center justify-between"
+                        >
+                          <span>به‌روزرسانی پیام‌ها</span>
+                          <RefreshCw className={`w-3.5 h-3.5 text-[#6D38FF] ${syncingMessages ? 'animate-spin' : ''}`} />
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
               </div>
-
-              <button
-                type="button"
-                onClick={() => onDialNumber(activeThread.threadNumber, activeThread.contactName, selectedSim)}
-                className="min-h-[40px] px-3.5 rounded-full bg-[#34C759]/12 text-[#248A3D] dark:text-[#34C759] text-xs font-medium hover:bg-[#34C759]/20 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-              >
-                <Phone className="w-3.5 h-3.5" />
-                <span>تماس (سیم {selectedSim === 1 ? '۱' : '۲'})</span>
-              </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-3 bg-white dark:bg-black">
+            {/* Thread Bubbles Canvas */}
+            <div
+              onClick={() => {
+                if (threadMenuOpen) setThreadMenuOpen(false);
+              }}
+              className="flex-1 overflow-y-auto px-3.5 sm:px-6 pt-20 pb-4 space-y-3 bg-white dark:bg-black"
+            >
               {activeThread.messages.length === 0 ? (
                 <div className="h-full flex items-center justify-center text-xs text-zinc-500 dark:text-zinc-400">
                   پیامکی ثبت نشده است. اولین پیام را بنویسید.
@@ -458,24 +604,30 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
               ) : (
                 activeThread.messages.map((m) => {
                   const isOut = m.direction === 'outgoing';
+                  const simSlot: SimSlot = m.simSlot === 2 ? 2 : 1;
                   return (
                     <div
                       key={m.id}
                       className={`flex flex-col ${isOut ? 'items-start' : 'items-end'}`}
                     >
                       <div
-                        className={`max-w-[82%] sm:max-w-[68%] rounded-[20px] px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap ${
+                        className={`max-w-[82%] sm:max-w-[66%] rounded-[22px] px-4 py-2 text-[15px] leading-relaxed whitespace-pre-wrap ${
                           isOut
-                            ? 'bg-[#6D38FF] text-white rounded-br-[6px]'
-                            : 'bg-[#F2F2F7] dark:bg-[#262629] text-zinc-900 dark:text-zinc-100 rounded-bl-[6px]'
+                            ? 'bg-[#6D38FF] text-white'
+                            : 'bg-[#E9E9EB] dark:bg-[#1C1C1E] text-zinc-900 dark:text-white'
                         }`}
                       >
                         {m.body}
                       </div>
-                      <div className="mt-1 flex items-center gap-1.5 text-[11px] text-zinc-400 tabular-nums px-1.5">
-                        <span>{formatPersianDateTime(m.timestamp)}</span>
-                        <span aria-hidden="true">·</span>
-                        <span>{statusLabel(m)}</span>
+                      <div className="mt-1 flex items-center gap-1.5 text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums px-1">
+                        <SimBadgeIcon slot={simSlot} />
+                        <span>{formatCompactThreadTime(m.timestamp)}</span>
+                        {isOut && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>{outgoingStatusText(m)}</span>
+                          </>
+                        )}
                       </div>
                     </div>
                   );
@@ -484,53 +636,39 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
               <div ref={bottomRef} />
             </div>
 
-            {/* iOS Rounded Capsule Input Composer with SIM1/SIM2 switcher */}
+            {/* Single-Row iOS Bottom Composer matching screenshot */}
             <form
               onSubmit={handleReplySubmit}
-              className="p-3 sm:px-5 sm:py-3.5 border-t border-zinc-200/70 dark:border-zinc-800 bg-white/95 dark:bg-black/95 backdrop-blur-xl space-y-2 pb-safe"
+              className="px-3 sm:px-5 pt-2 pb-3 bg-white/95 dark:bg-black/95 backdrop-blur-xl pb-safe"
             >
-              <div className="flex items-center justify-between gap-2">
-                <div className="inline-flex items-center gap-1 p-0.5 rounded-full bg-[#F2F2F7] dark:bg-[#1C1C1E]">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedSim(1)}
-                    className={`px-3 py-1 rounded-full text-[11px] font-medium transition-colors ${
-                      selectedSim === 1
-                        ? 'bg-white dark:bg-[#2C2C2E] text-[#6D38FF] dark:text-[#9D7BFF] shadow-xs'
-                        : 'text-zinc-500 dark:text-zinc-400'
-                    }`}
-                  >
-                    {sim1Short}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedSim(2)}
-                    className={`px-3 py-1 rounded-full text-[11px] font-medium transition-colors ${
-                      selectedSim === 2
-                        ? 'bg-white dark:bg-[#2C2C2E] text-[#34C759] shadow-xs'
-                        : 'text-zinc-500 dark:text-zinc-400'
-                    }`}
-                  >
-                    {sim2Short}
-                  </button>
-                </div>
-              </div>
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setSelectedSim((s) => (s === 1 ? 2 : 1))}
+                  title={`تغییر سیم‌کارت ارسال (فعلی: ${selectedSim === 1 ? sim1Short : sim2Short})`}
+                  aria-label={`ارسال با ${selectedSim === 1 ? sim1Short : sim2Short} — لمس برای تغییر`}
+                  className="min-w-[42px] h-10 px-2 rounded-full hover:bg-zinc-100 dark:hover:bg-white/10 active:scale-95 transition-all flex items-center justify-center shrink-0"
+                >
+                  <SimBadgeIcon slot={selectedSim} size="md" tinted />
+                </button>
 
-              <div className="flex items-center gap-2 rounded-full border border-zinc-200 dark:border-zinc-800 bg-[#F2F2F7] dark:bg-[#1C1C1E] pr-4 pl-1.5 py-1">
-                <input
-                  type="text"
-                  value={replyText}
-                  onChange={(e) => setReplyText(e.target.value)}
-                  placeholder={`پیامک با سیم‌کارت ${selectedSim === 1 ? '۱' : '۲'} اندروید...`}
-                  className="flex-1 min-h-[38px] bg-transparent text-base text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none"
-                />
+                <div className="flex-1 min-h-[44px] rounded-full border border-black/[0.06] dark:border-white/[0.08] bg-[#F2F2F7] dark:bg-[#1C1C1E] px-4 flex items-center">
+                  <input
+                    type="text"
+                    value={replyText}
+                    onChange={(e) => setReplyText(e.target.value)}
+                    placeholder="پیام متنی..."
+                    className="w-full min-h-[38px] bg-transparent text-base text-zinc-900 dark:text-white placeholder:text-zinc-400 dark:placeholder:text-zinc-500 focus:outline-none"
+                  />
+                </div>
+
                 <button
                   type="submit"
                   disabled={!replyText.trim()}
                   aria-label="ارسال پیامک"
-                  className="w-9 h-9 rounded-full bg-[#6D38FF] hover:bg-[#5B2BE0] disabled:bg-zinc-300 dark:disabled:bg-zinc-700 text-white flex items-center justify-center transition-colors shrink-0"
+                  className="w-10 h-10 rounded-full bg-[#6D38FF] hover:bg-[#5B2BE0] disabled:bg-[#6D38FF]/45 dark:disabled:bg-[#6D38FF]/35 text-white flex items-center justify-center transition-all active:scale-95 shrink-0"
                 >
-                  <ArrowUp className="w-4 h-4" />
+                  <ArrowUp className="w-5 h-5" />
                 </button>
               </div>
             </form>

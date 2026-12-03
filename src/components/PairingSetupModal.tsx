@@ -10,12 +10,10 @@ interface PairingSetupModalProps {
   roomCode: string;
   role: DeviceRole;
   deviceName: string;
-  relayBaseUrl: string;
   androidOnline: boolean;
   iphoneOnline: boolean;
   onSwitchRole: (role: DeviceRole) => void;
   onUpdateDeviceName: (name: string) => void;
-  onUpdateRelayUrl: (url: string) => boolean;
   onJoinCode: (code: string) => Promise<boolean>;
   onCreateNewRoom: () => Promise<void>;
 }
@@ -26,12 +24,10 @@ export const PairingSetupModal: React.FC<PairingSetupModalProps> = ({
   roomCode,
   role,
   deviceName,
-  relayBaseUrl,
   androidOnline,
   iphoneOnline,
   onSwitchRole,
   onUpdateDeviceName,
-  onUpdateRelayUrl,
   onJoinCode,
   onCreateNewRoom,
 }) => {
@@ -40,27 +36,15 @@ export const PairingSetupModal: React.FC<PairingSetupModalProps> = ({
   const [joinError, setJoinError] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState(deviceName);
-  const [relayDraft, setRelayDraft] = useState(relayBaseUrl);
-  const [relaySaved, setRelaySaved] = useState(false);
-  const [relayTestStatus, setRelayTestStatus] = useState<{ok: boolean; text: string} | null>(null);
-  const [testingRelay, setTestingRelay] = useState(false);
 
   useEffect(() => {
     setNameDraft(deviceName);
   }, [deviceName]);
 
-  useEffect(() => {
-    setRelayDraft(relayBaseUrl);
-  }, [relayBaseUrl]);
-
   const targetPartnerRole: DeviceRole = role === 'iphone' ? 'android' : 'iphone';
   const partnerUrl =
     typeof window !== 'undefined' && roomCode
-      ? `${window.location.origin}${window.location.pathname}?code=${roomCode}&role=${targetPartnerRole}${
-          relayBaseUrl && relayBaseUrl !== window.location.origin
-            ? `&relay=${encodeURIComponent(relayBaseUrl)}`
-            : ''
-        }`
+      ? `${window.location.origin}${window.location.pathname}?code=${roomCode}&role=${targetPartnerRole}`
       : '';
 
   useEffect(() => {
@@ -113,7 +97,7 @@ export const PairingSetupModal: React.FC<PairingSetupModalProps> = ({
           <div className="flex items-center gap-2.5">
             <QrCode className="w-5 h-5 text-[#6D38FF]" />
             <h2 className="text-base font-bold text-zinc-900 dark:text-white">
-              جفت‌سازی آیفون و اندروید
+              جفت‌سازی آیفون و اندروید (آفلاین)
             </h2>
           </div>
           <button
@@ -207,37 +191,41 @@ export const PairingSetupModal: React.FC<PairingSetupModalProps> = ({
                     dir="ltr"
                     className="font-mono-tabular text-2xl font-bold tracking-[0.2em] text-slate-900 dark:text-slate-100"
                   >
-                    {roomCode}
+                    {roomCode || '------'}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => copyText('code', roomCode)}
-                    className="min-h-[40px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
-                  >
-                    {copiedKey === 'code' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                    <span>{copiedKey === 'code' ? 'کپی شد' : 'کپی کد'}</span>
-                  </button>
+                  {roomCode && (
+                    <button
+                      type="button"
+                      onClick={() => copyText('code', roomCode)}
+                      className="min-h-[40px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
+                    >
+                      {copiedKey === 'code' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                      <span>{copiedKey === 'code' ? 'کپی شد' : 'کپی کد'}</span>
+                    </button>
+                  )}
                 </div>
               </div>
 
               <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
                 دوربین{' '}
-                {targetPartnerRole === 'android' ? 'گوشی اندروید' : 'آیفون'} خود را به سمت کد QR بگیرید یا لینک زیر را روی آن باز کنید تا دو گوشی به‌صورت لحظه‌ای به هم متصل شوند.
+                {targetPartnerRole === 'android' ? 'گوشی اندروید' : 'آیفون'} خود را به سمت کد QR بگیرید یا لینک زیر را در شبکه وای‌فای / هات‌اسپات باز کنید تا دو گوشی به‌صورت آفلاین متصل شوند.
               </p>
 
               <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => copyText('url', partnerUrl)}
-                  className="min-h-[40px] px-3.5 rounded-lg bg-[#6D38FF] text-white text-xs font-medium hover:bg-[#5B2BE0] inline-flex items-center gap-1.5 whitespace-nowrap"
-                >
-                  {copiedKey === 'url' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                  <span>
-                    {copiedKey === 'url'
-                      ? 'لینک کپی شد'
-                      : `کپی لینک اتصال برای ${targetPartnerRole === 'android' ? 'اندروید' : 'آیفون'}`}
-                  </span>
-                </button>
+                {partnerUrl && (
+                  <button
+                    type="button"
+                    onClick={() => copyText('url', partnerUrl)}
+                    className="min-h-[40px] px-3.5 rounded-lg bg-[#6D38FF] text-white text-xs font-medium hover:bg-[#5B2BE0] inline-flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    {copiedKey === 'url' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>
+                      {copiedKey === 'url'
+                        ? 'لینک کپی شد'
+                        : `کپی لینک اتصال برای ${targetPartnerRole === 'android' ? 'اندروید' : 'آیفون'}`}
+                    </span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => void onCreateNewRoom()}
@@ -282,94 +270,17 @@ export const PairingSetupModal: React.FC<PairingSetupModalProps> = ({
             {joinError && <p className="mt-2 text-xs text-red-600 dark:text-red-400">{joinError}</p>}
           </form>
 
-          {/* Relay Server URL (for GitHub Pages / custom host) */}
-          <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2">
-            <label className="block text-xs font-medium text-slate-500 dark:text-slate-400">
-              آدرس سرور رله (برای اتصال از GitHub Pages و اپ اندروید)
-            </label>
-            <div className="flex flex-wrap items-center gap-2">
-              <input
-                type="url"
-                dir="ltr"
-                value={relayDraft}
-                onChange={(e) => {
-                  setRelayDraft(e.target.value);
-                  setRelaySaved(false);
-                  setRelayTestStatus(null);
-                }}
-                placeholder="https://hamseda-relay.onrender.com"
-                className="flex-1 min-w-[200px] min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 text-base font-mono-tabular text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-[#6D38FF]"
-              />
-              <button
-                type="button"
-                disabled={testingRelay}
-                onClick={() => {
-                  const clean = relayDraft.trim().replace(/\/+$/, '');
-                  if (!/^https?:\/\//i.test(clean)) {
-                    setRelayTestStatus({ok: false, text: 'آدرس باید با https:// یا http:// شروع شود.'});
-                    return;
-                  }
-                  const lower = clean.toLowerCase();
-                  if ((lower.includes('ais-pre-') || lower.includes('ais-dev-')) && lower.includes('.run.app')) {
-                    setRelayTestStatus({
-                      ok: false,
-                      text: 'آدرس پیش‌نمایش AI Studio به‌دلیل ورود گوگل روی موبایل و گیت‌هاب پیجز کار نمی‌کند.',
-                    });
-                    return;
-                  }
-                  setTestingRelay(true);
-                  setRelayTestStatus(null);
-                  void fetch(`${clean}/api/health`)
-                    .then(async (res) => {
-                      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-                      const data = (await res.json()) as {ok?: boolean};
-                      if (!data.ok) throw new Error('Invalid response');
-                      setRelayTestStatus({ok: true, text: 'سرور رله سالم و آماده اتصال است.'});
-                    })
-                    .catch(() => {
-                      setRelayTestStatus({
-                        ok: false,
-                        text: 'اتصال برقرار نشد؛ مطمئن شوید سرور Node.js روی این آدرس فعال است.',
-                      });
-                    })
-                    .finally(() => setTestingRelay(false));
-                }}
-                className="min-h-[42px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap disabled:opacity-50"
-              >
-                {testingRelay ? 'در حال تست...' : 'تست سرور'}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  if (onUpdateRelayUrl(relayDraft)) {
-                    setRelaySaved(true);
-                    setTimeout(() => setRelaySaved(false), 2000);
-                  }
-                }}
-                className="min-h-[42px] px-4 rounded-xl bg-[#6D38FF] text-white text-xs font-medium hover:bg-[#5B2BE0] whitespace-nowrap"
-              >
-                {relaySaved ? 'ذخیره شد' : 'اعمال سرور'}
-              </button>
+          {/* Pure Offline Wi-Fi / Hotspot Guide */}
+          <div className="rounded-2xl bg-[#F2F2F7] dark:bg-zinc-900 p-3.5 text-[11px] leading-relaxed text-zinc-700 dark:text-zinc-300 space-y-1.5">
+            <div className="font-bold text-[#6D38FF] dark:text-[#9D7BFF]">
+              اتصال کاملاً آفلاین بدون اینترنت (وای‌فای و هات‌اسپات)
             </div>
-            {relayTestStatus && (
-              <p className={`text-[11px] ${relayTestStatus.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}`}>
-                {relayTestStatus.text}
-              </p>
-            )}
-            <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-              آدرس پیش‌نمایش AI Studio به‌دلیل قفل کوکی گوگل روی اپلیکیشن اندروید خطای ریدایرکت می‌دهد. مخزن گیت‌هاب را با فایل <code dir="ltr">render.yaml</code> روی Render (رایگان) یا Docker بالا بیاورید و آدرس آن را اینجا و در اپ اندروید وارد کنید.
+            <p>
+              این برنامه بدون نیاز به سرور اینترنتی کار می‌کند. کافی است هات‌اسپات گوشی را روشن کنید یا هر دو گوشی را به یک وای‌فای مشترک وصل کنید، سپس در اپلیکیشن اندروید «شروع انتقال به آیفون» را بزنید و کد QR نمایش‌داده‌شده در اندروید را با دوربین آیفون اسکن کنید.
             </p>
-            <div className="mt-3 rounded-2xl bg-[#F2F2F7] dark:bg-zinc-900 p-3.5 text-[11px] leading-relaxed text-zinc-700 dark:text-zinc-300 space-y-1.5">
-              <div className="font-bold text-[#6D38FF] dark:text-[#9D7BFF]">
-                اتصال کاملاً آفلاین بدون اینترنت (وای‌فای و هات‌اسپات)
-              </div>
-              <p>
-                در اپلیکیشن اندروید حالت «آفلاین (وای‌فای / هات‌اسپات)» به‌صورت پیش‌فرض فعال است. هات‌اسپات گوشی را روشن کنید یا هر دو گوشی را به یک وای‌فای مشترک وصل کنید، سپس کد QR اندروید را با دوربین آیفون اسکن کنید.
-              </p>
-              <p className="text-zinc-500 dark:text-zinc-400">
-                آدرس معمول هات‌اسپات اندروید: <code dir="ltr" className="font-mono-tabular">http://192.168.43.1:8765</code> · هات‌اسپات آیفون: <code dir="ltr" className="font-mono-tabular">http://172.20.10.x:8765</code>
-              </p>
-            </div>
+            <p className="text-zinc-500 dark:text-zinc-400">
+              آدرس معمول هات‌اسپات اندروید: <code dir="ltr" className="font-mono-tabular">http://192.168.43.1:8765</code> · هات‌اسپات آیفون: <code dir="ltr" className="font-mono-tabular">http://172.20.10.x:8765</code>
+            </p>
           </div>
         </div>
       </div>

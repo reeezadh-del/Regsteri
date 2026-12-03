@@ -21,7 +21,7 @@ export default defineConfig(() => {
           name: 'هم‌صدا — پل تماس و پیامک اندروید به آیفون',
           short_name: 'هم‌صدا',
           description: 'دریافت و ارسال پیامک و برقراری تماس گوشی اندروید از طریق آیفون در لحظه',
-          theme_color: '#007AFF',
+          theme_color: '#6D38FF',
           background_color: '#F2F2F7',
           display: 'standalone',
           dir: 'rtl',

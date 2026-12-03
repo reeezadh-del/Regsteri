@@ -16,57 +16,19 @@ import {isUssdCode, safeUuid} from '../utils/formatters';
 const STORAGE_CODE_KEY = 'hamseda_room_code';
 const STORAGE_ROLE_KEY = 'hamseda_device_role';
 const STORAGE_NAME_KEY = 'hamseda_device_name';
-const STORAGE_RELAY_KEY = 'hamseda_relay_url';
+const STORAGE_SMS_SOUND_KEY = 'hamseda_sms_sound';
 
-function normalizeRelayUrl(raw: string): string {
-  return raw.trim().replace(/\/+$/, '');
-}
-
-function isAiStudioProxyUrl(url: string): boolean {
-  const lower = url.trim().toLowerCase();
-  return (lower.includes('ais-pre-') || lower.includes('ais-dev-')) && lower.includes('.run.app');
-}
-
-function isPrivateLocalRelay(url: string): boolean {
-  try {
-    const host = new URL(url).hostname;
-    return (
-      host === 'localhost' ||
-      host === '127.0.0.1' ||
-      host.startsWith('192.168.') ||
-      host.startsWith('10.') ||
-      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
-    );
-  } catch {
-    return false;
-  }
+export interface IncomingSmsAlert {
+  id: string;
+  threadNumber: string;
+  contactName?: string;
+  body: string;
+  simSlot?: SimSlot;
+  timestamp: string;
 }
 
 function detectInitialRelayUrl(): string {
   if (typeof window === 'undefined') return '';
-  const params = new URLSearchParams(window.location.search);
-  const urlRelay = params.get('relay')?.trim();
-  if (urlRelay && /^https?:\/\//i.test(urlRelay)) {
-    const clean = normalizeRelayUrl(urlRelay);
-    localStorage.setItem(STORAGE_RELAY_KEY, clean);
-    return clean;
-  }
-  const onGitHubPages = window.location.hostname.endsWith('github.io');
-  const saved = localStorage.getItem(STORAGE_RELAY_KEY);
-  if (saved && /^https?:\/\//i.test(saved)) {
-    const cleanSaved = normalizeRelayUrl(saved);
-    if (!(onGitHubPages && isAiStudioProxyUrl(cleanSaved))) {
-      return cleanSaved;
-    }
-    localStorage.removeItem(STORAGE_RELAY_KEY);
-  }
-  const envRelay = (import.meta as unknown as {env?: Record<string, string | undefined>}).env?.VITE_RELAY_URL;
-  if (envRelay && /^https?:\/\//i.test(envRelay)) {
-    return normalizeRelayUrl(envRelay);
-  }
-  if (onGitHubPages) {
-    return '';
-  }
   return window.location.origin;
 }
 
@@ -92,7 +54,7 @@ function detectDefaultDeviceName(role: DeviceRole): string {
 }
 
 export function useBridgeSocket() {
-  const [relayBaseUrl, setRelayBaseUrlState] = useState<string>(() => detectInitialRelayUrl());
+  const [relayBaseUrl] = useState<string>(() => detectInitialRelayUrl());
 
   const [roomCode, setRoomCode] = useState<string>(() => {
     const params = new URLSearchParams(window.location.search);
@@ -141,6 +103,11 @@ export function useBridgeSocket() {
   const [syncingMessages, setSyncingMessages] = useState(false);
   const [hasMoreAndroidMessages, setHasMoreAndroidMessages] = useState(true);
   const [smsSyncLimit, setSmsSyncLimit] = useState(80);
+  const [incomingSmsAlert, setIncomingSmsAlert] = useState<IncomingSmsAlert | null>(null);
+  const [soundAlertsEnabled, setSoundAlertsEnabledState] = useState<boolean>(() => {
+    if (typeof localStorage === 'undefined') return true;
+    return localStorage.getItem(STORAGE_SMS_SOUND_KEY) !== 'false';
+  });
 
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -152,6 +119,49 @@ export function useBridgeSocket() {
   const ringIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const syncTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const soundAlertsRef = useRef(soundAlertsEnabled);
+  const seenIncomingIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    soundAlertsRef.current = soundAlertsEnabled;
+  }, [soundAlertsEnabled]);
+
+  const setSoundAlertsEnabled = useCallback((enabled: boolean) => {
+    setSoundAlertsEnabledState(enabled);
+    soundAlertsRef.current = enabled;
+    try {
+      localStorage.setItem(STORAGE_SMS_SOUND_KEY, String(enabled));
+    } catch {
+      // Ignore storage failures
+    }
+  }, []);
+
+  // Unlock Web Audio context on first user gesture so iOS Safari can play incoming SMS chimes
+  useEffect(() => {
+    const unlockAudio = () => {
+      try {
+        const Ctx =
+          window.AudioContext ||
+          (window as unknown as {webkitAudioContext: typeof AudioContext}).webkitAudioContext;
+        if (!Ctx) return;
+        if (!audioCtxRef.current) {
+          audioCtxRef.current = new Ctx();
+        }
+        if (audioCtxRef.current.state === 'suspended') {
+          void audioCtxRef.current.resume();
+        }
+      } catch {
+        // Ignore audio errors
+      }
+    };
+    window.addEventListener('pointerdown', unlockAudio, {passive: true});
+    window.addEventListener('keydown', unlockAudio, {passive: true});
+    return () => {
+      window.removeEventListener('pointerdown', unlockAudio);
+      window.removeEventListener('keydown', unlockAudio);
+    };
+  }, []);
 
   const stopRingtone = useCallback(() => {
     if (ringIntervalRef.current) {
@@ -159,6 +169,108 @@ export function useBridgeSocket() {
       ringIntervalRef.current = null;
     }
   }, []);
+
+  const playSmsChime = useCallback(() => {
+    if (!soundAlertsRef.current) return;
+    try {
+      const Ctx =
+        window.AudioContext ||
+        (window as unknown as {webkitAudioContext: typeof AudioContext}).webkitAudioContext;
+      if (!Ctx) return;
+      if (!audioCtxRef.current) {
+        audioCtxRef.current = new Ctx();
+      }
+      const ctx = audioCtxRef.current;
+      if (ctx.state === 'suspended') {
+        void ctx.resume();
+      }
+      const now = ctx.currentTime;
+      const notes = [880, 1174.66];
+      notes.forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, now + idx * 0.11);
+        gain.gain.setValueAtTime(0.001, now + idx * 0.11);
+        gain.gain.exponentialRampToValueAtTime(0.09, now + idx * 0.11 + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.11 + 0.24);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + idx * 0.11);
+        osc.stop(now + idx * 0.11 + 0.26);
+      });
+    } catch {
+      // Audio playback blocked before user gesture
+    }
+  }, []);
+
+  const showSystemNotification = useCallback(async (title: string, body: string, tag: string) => {
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    try {
+      if ('serviceWorker' in navigator) {
+        const reg = await navigator.serviceWorker.getRegistration();
+        if (reg && typeof reg.showNotification === 'function') {
+          await reg.showNotification(title, {
+            body,
+            icon: './pwa-192x192.png',
+            badge: './pwa-192x192.png',
+            tag,
+          });
+          return;
+        }
+      }
+      new Notification(title, {
+        body,
+        icon: './pwa-192x192.png',
+        tag,
+      });
+    } catch {
+      // Ignore Notification errors on restricted browsers
+    }
+  }, []);
+
+  const dismissIncomingSmsAlert = useCallback(() => {
+    if (bannerTimerRef.current) {
+      clearTimeout(bannerTimerRef.current);
+      bannerTimerRef.current = null;
+    }
+    setIncomingSmsAlert(null);
+  }, []);
+
+  const presentIncomingSmsNotification = useCallback(
+    (msg: IncomingSmsAlert, forceSystemNotification = false) => {
+      setIncomingSmsAlert(msg);
+      if (bannerTimerRef.current) {
+        clearTimeout(bannerTimerRef.current);
+      }
+      bannerTimerRef.current = setTimeout(() => {
+        setIncomingSmsAlert((curr) => (curr?.id === msg.id ? null : curr));
+      }, 7000);
+
+      playSmsChime();
+
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        try {
+          navigator.vibrate([90, 50, 90]);
+        } catch {
+          // Ignore vibration restrictions
+        }
+      }
+
+      if (document.hidden) {
+        document.title = `پیام جدید از ${msg.contactName || msg.threadNumber} — هم‌صدا`;
+      }
+
+      if (document.hidden || forceSystemNotification) {
+        void showSystemNotification(
+          msg.contactName || msg.threadNumber,
+          msg.body,
+          `sms-${msg.threadNumber}`
+        );
+      }
+    },
+    [playSmsChime, showSystemNotification]
+  );
 
   const playRingBurst = useCallback(() => {
     try {
@@ -230,9 +342,8 @@ export function useBridgeSocket() {
     async (callId: string): Promise<RTCPeerConnection | null> => {
       try {
         setMicError(null);
-        const offlineLocal = isPrivateLocalRelay(relayBaseUrl);
         const pc = new RTCPeerConnection({
-          iceServers: offlineLocal ? [] : [{urls: 'stun:stun.l.google.com:19302'}],
+          iceServers: [],
         });
         pcRef.current = pc;
 
@@ -282,7 +393,7 @@ export function useBridgeSocket() {
         return null;
       }
     },
-    [sendEvent, relayBaseUrl]
+    [sendEvent]
   );
 
   const handleWebRtcSignal = useCallback(
@@ -342,14 +453,7 @@ export function useBridgeSocket() {
       if (!relayBaseUrl) {
         if (active) {
           setIsInitializing(false);
-          setErrorMsg('برای اتصال زنده روی GitHub Pages، آدرس سرور رله (مثلاً Render، Railway یا سرور Node.js) را از دکمه «اتصال» در بالا وارد کنید.');
-        }
-        return;
-      }
-      if (typeof window !== 'undefined' && relayBaseUrl !== window.location.origin && isAiStudioProxyUrl(relayBaseUrl)) {
-        if (active) {
-          setIsInitializing(false);
-          setErrorMsg('آدرس پیش‌نمایش AI Studio (ais-pre / ais-dev) به‌دلیل قفل ورود گوگل از بیرون قابل استفاده نیست. آدرس سرور رله عمومی خود را وارد کنید.');
+          setErrorMsg('اتصال محلی وای‌فای / هات‌اسپات آماده نیست. لینک نمایش‌داده‌شده در برنامه اندروید را باز کنید.');
         }
         return;
       }
@@ -384,7 +488,7 @@ export function useBridgeSocket() {
         }
       } catch {
         if (active) {
-          setErrorMsg('امکان اتصال به سرور رله هم‌صدا وجود ندارد. آدرس سرور را بررسی و دوباره تست کنید.');
+          setErrorMsg('امکان اتصال محلی وای‌فای / هات‌اسپات وجود ندارد. مطمئن شوید سرویس هم‌صدا روی اندروید فعال است و هر دو گوشی به یک هات‌اسپات یا وای‌فای وصل هستند.');
           setIsInitializing(false);
         }
       }
@@ -494,13 +598,16 @@ export function useBridgeSocket() {
           if (
             created.direction === 'incoming' &&
             role === 'iphone' &&
-            typeof Notification !== 'undefined' &&
-            Notification.permission === 'granted' &&
-            document.hidden
+            !seenIncomingIdsRef.current.has(created.id)
           ) {
-            new Notification(created.contactName || created.threadNumber, {
+            seenIncomingIdsRef.current.add(created.id);
+            presentIncomingSmsNotification({
+              id: created.id,
+              threadNumber: created.threadNumber,
+              contactName: created.contactName,
               body: created.body,
-              icon: './pwa-192x192.png',
+              simSlot: created.simSlot,
+              timestamp: created.timestamp,
             });
           }
         } else if (event === 'sms:updated') {
@@ -537,11 +644,12 @@ export function useBridgeSocket() {
           });
           if (call.status === 'ringing' && call.direction === 'incoming' && role === 'iphone') {
             startRingtone();
-            if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && document.hidden) {
-              new Notification('تماس ورودی از اندروید', {
-                body: call.contactName ? `${call.contactName} (${call.number})` : call.number,
-                icon: './pwa-192x192.png',
-              });
+            if (document.hidden) {
+              void showSystemNotification(
+                'تماس ورودی از اندروید',
+                call.contactName ? `${call.contactName} (${call.number})` : call.number,
+                `call-${call.id}`
+              );
             }
           } else if (call.status !== 'ringing') {
             stopRingtone();
@@ -600,17 +708,21 @@ export function useBridgeSocket() {
         wsRef.current.close();
         wsRef.current = null;
       }
+      if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
       stopRingtone();
     };
-  }, [roomCode, role, deviceName, relayBaseUrl, startRingtone, stopRingtone, cleanupWebRTC, handleWebRtcSignal]);
-
-  const setRelayBaseUrl = useCallback((nextUrl: string) => {
-    const clean = normalizeRelayUrl(nextUrl);
-    if (!/^https?:\/\//i.test(clean)) return false;
-    localStorage.setItem(STORAGE_RELAY_KEY, clean);
-    setRelayBaseUrlState(clean);
-    return true;
-  }, []);
+  }, [
+    roomCode,
+    role,
+    deviceName,
+    relayBaseUrl,
+    startRingtone,
+    stopRingtone,
+    cleanupWebRTC,
+    handleWebRtcSignal,
+    presentIncomingSmsNotification,
+    showSystemNotification,
+  ]);
 
   const switchRole = useCallback(
     (nextRole: DeviceRole) => {
@@ -779,9 +891,22 @@ export function useBridgeSocket() {
     setLastUssdResult(null);
   }, []);
 
+  const triggerTestSmsNotification = useCallback(() => {
+    presentIncomingSmsNotification(
+      {
+        id: `test-${Date.now()}`,
+        threadNumber: '09123456789',
+        contactName: 'تست اعلان پیامک',
+        body: 'اعلان دریافت پیامک‌های ورودی روی آیفون فعال و آماده است.',
+        simSlot: 1,
+        timestamp: new Date().toISOString(),
+      },
+      true
+    );
+  }, [presentIncomingSmsNotification]);
+
   return {
     relayBaseUrl,
-    setRelayBaseUrl,
     roomCode,
     role,
     deviceName,
@@ -797,6 +922,8 @@ export function useBridgeSocket() {
     syncingContacts,
     syncingMessages,
     hasMoreAndroidMessages,
+    incomingSmsAlert,
+    soundAlertsEnabled,
     switchRole,
     setDeviceName,
     joinRoomCode,
@@ -817,5 +944,8 @@ export function useBridgeSocket() {
     requestSyncMessages,
     clearUssdResult,
     toggleMicMute,
+    dismissIncomingSmsAlert,
+    setSoundAlertsEnabled,
+    triggerTestSmsNotification,
   };
 }

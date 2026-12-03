@@ -2,6 +2,7 @@ import {useEffect, useMemo, useState} from 'react';
 import {
   BatteryCharging,
   Bell,
+  BellRing,
   MessageCircle,
   Moon,
   Phone,
@@ -11,15 +12,24 @@ import {
   SquarePen,
   Sun,
   Users,
+  Volume2,
+  VolumeX,
+  X,
 } from 'lucide-react';
 import {ActiveCallOverlay} from './components/ActiveCallOverlay';
 import {AndroidHostPanel} from './components/AndroidHostPanel';
 import {CallsAndDialerView} from './components/CallsAndDialerView';
 import {MessagesView} from './components/MessagesView';
 import {PairingSetupModal} from './components/PairingSetupModal';
-import {OfflineIndicator, PWAInstallButton} from './components/PWAInstallButton';
+import {
+  IOSInstallPromptBanner,
+  OfflineIndicator,
+  PWAInstallButton,
+} from './components/PWAInstallButton';
+import {usePWAInstall} from './hooks/usePWAInstall';
 import {useBridgeSocket} from './hooks/useBridgeSocket';
 import type {SimSlot} from './types/bridge';
+import {getAvatarColorClass, getAvatarInitial} from './utils/formatters';
 
 type ActiveTab = 'calls' | 'messages' | 'contacts' | 'android';
 
@@ -52,8 +62,6 @@ function SignalBarsSvg({strength = 4, active = true}: {strength?: number; active
 
 export default function App() {
   const {
-    relayBaseUrl,
-    setRelayBaseUrl,
     roomCode,
     role,
     deviceName,
@@ -69,6 +77,8 @@ export default function App() {
     syncingContacts,
     syncingMessages,
     hasMoreAndroidMessages,
+    incomingSmsAlert,
+    soundAlertsEnabled,
     switchRole,
     setDeviceName,
     joinRoomCode,
@@ -87,6 +97,9 @@ export default function App() {
     requestSyncMessages,
     clearUssdResult,
     toggleMicMute,
+    dismissIncomingSmsAlert,
+    setSoundAlertsEnabled,
+    triggerTestSmsNotification,
   } = useBridgeSocket();
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('messages');
@@ -94,6 +107,7 @@ export default function App() {
   const [selectedSmsNumber, setSelectedSmsNumber] = useState<string | null>(null);
   const [composeSignal, setComposeSignal] = useState(0);
   const [mobileThreadOpen, setMobileThreadOpen] = useState(false);
+  const {isInstalled: isPwaInstalled, isIOS} = usePWAInstall();
 
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     const saved = localStorage.getItem('hamseda_theme');
@@ -133,6 +147,24 @@ export default function App() {
     if (!room) return 0;
     return room.messages.filter((m) => m.direction === 'incoming' && !m.read).length;
   }, [room]);
+
+  useEffect(() => {
+    const syncTitle = () => {
+      if (!document.hidden || unreadSmsCount === 0) {
+        document.title =
+          unreadSmsCount > 0
+            ? `(${unreadSmsCount}) هم‌صدا | پل تماس و پیامک`
+            : 'هم‌صدا | پل تماس و پیامک اندروید به آیفون';
+      }
+    };
+    syncTitle();
+    window.addEventListener('focus', syncTitle);
+    document.addEventListener('visibilitychange', syncTitle);
+    return () => {
+      window.removeEventListener('focus', syncTitle);
+      document.removeEventListener('visibilitychange', syncTitle);
+    };
+  }, [unreadSmsCount]);
 
   const pendingCmdCount = useMemo(() => {
     if (!room) return 0;
@@ -293,6 +325,11 @@ export default function App() {
         </div>
       )}
 
+      {/* iPhone Safari Install Banner (hidden inside active chat thread or when already installed) */}
+      {!(activeTab === 'messages' && mobileThreadOpen) && (
+        <IOSInstallPromptBanner roomCode={roomCode} />
+      )}
+
       {/* Desktop Compact Telemetry & Quick Mode Strip */}
       <div className="hidden md:block max-w-7xl w-full mx-auto px-6 lg:px-8 pt-3 pb-2">
         <div className="flex flex-wrap items-center justify-between gap-3 py-2 px-4 rounded-full bg-[#F2F2F7]/80 dark:bg-[#1C1C1E]/90 border border-zinc-200/70 dark:border-zinc-800">
@@ -325,7 +362,7 @@ export default function App() {
                 <span>اعلان زنده</span>
               </button>
             )}
-            <PWAInstallButton />
+            <PWAInstallButton roomCode={roomCode} />
             <button
               type="button"
               onClick={() => setDarkMode((d) => !d)}
@@ -358,10 +395,10 @@ export default function App() {
               <QrCode className="w-6 h-6" />
             </div>
             <h2 className="text-base font-bold text-zinc-900 dark:text-white">
-              سرور رله هم‌صدا هنوز متصل نشده است
+              اتصال آفلاین وای‌فای / هات‌اسپات برقرار نیست
             </h2>
             <p className="max-w-md mx-auto text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
-              برای برقراری ارتباط زنده بین گوشی اندروید و آیفون از روی گیت‌هاب، سرور رله Node.js را اجرا کرده و آدرس آن را وارد کنید.
+              هات‌اسپات گوشی را روشن کنید یا هر دو گوشی را به یک وای‌فای مشترک وصل کنید، سپس در برنامه اندروید دکمه «شروع انتقال به آیفون» را بزنید و کد QR اندروید را با دوربین آیفون اسکن کنید.
             </p>
             <button
               type="button"
@@ -369,7 +406,7 @@ export default function App() {
               className="min-h-[44px] px-6 rounded-full bg-[#6D38FF] hover:bg-[#5B2BE0] text-white text-xs font-medium inline-flex items-center gap-2"
             >
               <QrCode className="w-4 h-4" />
-              <span>تنظیم آدرس سرور رله</span>
+              <span>راهنمای اتصال آفلاین</span>
             </button>
           </div>
         ) : (
@@ -384,6 +421,8 @@ export default function App() {
                 hasMoreAndroidMessages={hasMoreAndroidMessages}
                 initialSelectedNumber={selectedSmsNumber}
                 composeSignal={composeSignal}
+                notifPermission={notifPermission}
+                onRequestNotificationPermission={() => void requestNotificationPermission()}
                 onClearInitialSelected={() => setSelectedSmsNumber(null)}
                 onThreadOpenChange={setMobileThreadOpen}
                 onSendSms={sendSms}
@@ -451,7 +490,7 @@ export default function App() {
                         کد {roomCode}
                       </span>
                     </button>
-                    <PWAInstallButton />
+                    <PWAInstallButton roomCode={roomCode} />
                     {notifPermission === 'default' && (
                       <button
                         type="button"
@@ -473,10 +512,113 @@ export default function App() {
                   </div>
                 </div>
 
+                {/* iPhone PWA Installation Status Card */}
+                <div className="rounded-[24px] bg-[#F2F2F7]/70 dark:bg-[#1C1C1E] border border-zinc-200/70 dark:border-zinc-800 p-5 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-zinc-900 dark:text-white">
+                      نصب برنامه روی آیفون (PWA)
+                    </h3>
+                    <p className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+                      {isPwaInstalled
+                        ? 'برنامه هم‌صدا به‌صورت اپلیکیشن مستقل روی صفحه اصلی نصب شده است.'
+                        : isIOS
+                          ? 'برای نصب آیکون هم‌صدا روی صفحه اصلی آیفون، در سافاری گزینه Share و سپس Add to Home Screen را بزنید.'
+                          : 'روی آیفون یا گوشی اندرویدی می‌توانید وب‌اپ هم‌صدا را روی صفحه اصلی نصب کنید.'}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {isPwaInstalled ? (
+                      <span className="px-3.5 py-1.5 rounded-full bg-[#34C759]/15 text-[#248A3D] dark:text-[#34C759] text-xs font-semibold">
+                        نصب‌شده
+                      </span>
+                    ) : (
+                      <PWAInstallButton roomCode={roomCode} />
+                    )}
+                  </div>
+                </div>
+
+                {/* Incoming SMS Notification Settings Card */}
+                <div className="rounded-[24px] bg-[#F2F2F7]/70 dark:bg-[#1C1C1E] border border-zinc-200/70 dark:border-zinc-800 p-5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-9 h-9 rounded-full bg-[#6D38FF]/12 text-[#6D38FF] dark:text-[#9D7BFF] flex items-center justify-center shrink-0">
+                        <BellRing className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <h3 className="text-sm font-bold text-zinc-900 dark:text-white">
+                          نوتیفیکشن پیام‌های ورودی
+                        </h3>
+                        <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                          بنر اعلان لحظه‌ای و زنگ هشدار هنگام دریافت پیامک جدید روی آیفون
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setSoundAlertsEnabled(!soundAlertsEnabled)}
+                        className={`min-h-[38px] px-3.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
+                          soundAlertsEnabled
+                            ? 'bg-[#6D38FF] text-white'
+                            : 'bg-white dark:bg-zinc-900 text-zinc-600 dark:text-zinc-300'
+                        }`}
+                      >
+                        {soundAlertsEnabled ? (
+                          <Volume2 className="w-3.5 h-3.5" />
+                        ) : (
+                          <VolumeX className="w-3.5 h-3.5" />
+                        )}
+                        <span>{soundAlertsEnabled ? 'صدا و بنر فعال' : 'صدای اعلان خاموش'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={triggerTestSmsNotification}
+                        className="min-h-[38px] px-3.5 rounded-full bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-700 text-xs font-medium text-zinc-800 dark:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                      >
+                        تست اعلان پیام
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="pt-2 border-t border-zinc-200/70 dark:border-zinc-800/80 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    {notifPermission === 'granted' && (
+                      <span className="text-[#248A3D] dark:text-[#34C759] font-medium">
+                        اعلان سیستمی مرورگر فعال است.
+                      </span>
+                    )}
+                    {notifPermission === 'default' && (
+                      <>
+                        <span className="text-zinc-600 dark:text-zinc-300">
+                          برای دریافت اعلان هنگام بسته بودن صفحه، دسترسی اعلان را تأیید کنید.
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void requestNotificationPermission()}
+                          className="min-h-[36px] px-3.5 rounded-full bg-[#6D38FF] text-white text-xs font-medium inline-flex items-center gap-1.5"
+                        >
+                          <Bell className="w-3.5 h-3.5" />
+                          <span>فعال‌سازی اعلان سیستم</span>
+                        </button>
+                      </>
+                    )}
+                    {notifPermission === 'denied' && (
+                      <span className="text-[#FF3B30]">
+                        دسترسی اعلان در مرورگر مسدود شده است؛ از تنظیمات مرورگر اجازه اعلان بدهید.
+                      </span>
+                    )}
+                    {notifPermission === 'unsupported' && (
+                      <span className="text-zinc-500 dark:text-zinc-400 leading-relaxed">
+                        در اتصال آفلاین HTTP، بنر اعلان زنده و صدای هشدار درون برنامه فعال است (اعلان قفل‌صفحه آیفون فقط در PWA روی HTTPS پشتیبانی می‌شود).
+                      </span>
+                    )}
+                  </div>
+                </div>
+
                 <AndroidHostPanel
                   room={room}
                   role={role}
-                  relayBaseUrl={relayBaseUrl}
                   androidOnline={presence.androidOnline}
                   iphoneOnline={presence.iphoneOnline}
                   onSwitchRole={switchRole}
@@ -556,6 +698,55 @@ export default function App() {
         </nav>
       )}
 
+      {/* Floating iOS Incoming SMS Notification Banner */}
+      {incomingSmsAlert && (
+        <div className="fixed top-3 left-3 right-3 md:left-auto md:right-6 md:w-[390px] z-50 pointer-events-none">
+          <div className="pointer-events-auto rounded-[24px] bg-zinc-900/92 dark:bg-[#1C1C1E]/95 text-white backdrop-blur-2xl border border-white/15 shadow-[0_14px_40px_rgba(0,0,0,0.35)] p-3 flex items-start gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                handleOpenSmsThread(incomingSmsAlert.threadNumber);
+                dismissIncomingSmsAlert();
+              }}
+              className="flex-1 min-w-0 flex items-start gap-3 text-right"
+            >
+              <div
+                className={`w-10 h-10 rounded-full ${getAvatarColorClass(
+                  incomingSmsAlert.contactName || incomingSmsAlert.threadNumber
+                )} text-white flex items-center justify-center shrink-0 text-sm font-bold`}
+              >
+                {getAvatarInitial(
+                  incomingSmsAlert.contactName || incomingSmsAlert.threadNumber
+                ) || <MessageCircle className="w-5 h-5" />}
+              </div>
+
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-white truncate">
+                    {incomingSmsAlert.contactName || incomingSmsAlert.threadNumber}
+                  </span>
+                  <span className="text-[10px] text-zinc-300 whitespace-nowrap shrink-0">
+                    پیامک جدید · سیم {incomingSmsAlert.simSlot === 2 ? '۲' : '۱'}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-xs text-zinc-200 line-clamp-2 leading-snug">
+                  {incomingSmsAlert.body}
+                </p>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={dismissIncomingSmsAlert}
+              aria-label="بستن اعلان"
+              className="w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-zinc-300 shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Modals & Overlays */}
       <PairingSetupModal
         open={pairingOpen}
@@ -563,12 +754,10 @@ export default function App() {
         roomCode={roomCode}
         role={role}
         deviceName={deviceName}
-        relayBaseUrl={relayBaseUrl}
         androidOnline={presence.androidOnline}
         iphoneOnline={presence.iphoneOnline}
         onSwitchRole={switchRole}
         onUpdateDeviceName={setDeviceName}
-        onUpdateRelayUrl={setRelayBaseUrl}
         onJoinCode={joinRoomCode}
         onCreateNewRoom={createNewRoom}
       />

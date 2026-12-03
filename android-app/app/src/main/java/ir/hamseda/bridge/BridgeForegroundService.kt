@@ -147,7 +147,6 @@ class BridgeForegroundService : Service() {
 
     private fun connectSocket() {
         val code = BridgeConfig.getRoomCode(this)
-        val hotspotMode = BridgeConfig.isHotspotMode(this)
         val name = BridgeConfig.getDeviceName(this)
 
         if (code.length != 6) {
@@ -155,69 +154,44 @@ class BridgeForegroundService : Service() {
             return
         }
 
-        val relay = if (hotspotMode) {
-            val server = localHotspotServer ?: LocalHotspotServer(applicationContext).also {
-                localHotspotServer = it
-            }
-            val started = server.start()
-            if (!started) {
-                emitStatus(false, "خطا در راه‌اندازی سرور آفلاین وای‌فای/هات‌اسپات روی پورت ${LocalHotspotServer.DEFAULT_PORT}")
-                scheduleReconnect(5000L)
-                return
-            }
-            val endpoints = LocalHotspotServer.getOfflineEndpoints()
-            val primaryIp = endpoints.firstOrNull()?.ip ?: "192.168.43.1"
-            emitStatus(false, "سرور آفلاین فعال است: http://$primaryIp:${LocalHotspotServer.DEFAULT_PORT}")
-            "http://127.0.0.1:${LocalHotspotServer.DEFAULT_PORT}"
-        } else {
-            localHotspotServer?.stop()
-            localHotspotServer = null
-            val configured = BridgeConfig.getRelayUrl(this)
-            if (configured.isEmpty() || BridgeConfig.isAiStudioProxyUrl(configured)) {
-                emitStatus(false, "آدرس سرور رله عمومی وارد نشده است. آدرس پیش‌نمایش AI Studio به‌دلیل ورود گوگل کار نمی‌کند.")
-                return
-            }
-            configured
+        val server = localHotspotServer ?: LocalHotspotServer(applicationContext).also {
+            localHotspotServer = it
         }
+        val started = server.start()
+        if (!started) {
+            emitStatus(false, "خطا در راه‌اندازی سرور آفلاین وای‌فای/هات‌اسپات روی پورت ${LocalHotspotServer.DEFAULT_PORT}")
+            scheduleReconnect(5000L)
+            return
+        }
+        val endpoints = LocalHotspotServer.getOfflineEndpoints()
+        val primaryIp = endpoints.firstOrNull()?.ip ?: "192.168.43.1"
+        emitStatus(false, "سرور آفلاین فعال است: http://$primaryIp:${LocalHotspotServer.DEFAULT_PORT}")
+        val relay = "http://127.0.0.1:${LocalHotspotServer.DEFAULT_PORT}"
 
         webSocket?.cancel()
 
-        // Preflight health check so 302 redirects / 404 errors give clear diagnostics instead of Sec-WebSocket-Accept failures
         val healthRequest = Request.Builder().url("$relay/api/health").get().build()
         client.newCall(healthRequest).enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
                 if (!shouldRun) return
                 isConnected = false
-                updateNotification("خطا در دسترسی به سرور رله")
-                emitStatus(false, "سرور رله در دسترس نیست: ${e.message ?: "خطای شبکه"}")
-                scheduleReconnect(8000L)
+                updateNotification("خطا در سرویس محلی")
+                emitStatus(false, "سرور محلی آماده نشد: ${e.message ?: "خطای اتصال"}")
+                scheduleReconnect(5000L)
             }
 
             override fun onResponse(call: Call, response: Response) {
                 val statusCode = response.code
-                val location = response.header("Location") ?: ""
                 val bodyStr = try { response.body?.string() ?: "" } catch (_: Exception) { "" }
                 response.close()
 
                 if (!shouldRun) return
 
-                if (statusCode in 300..399) {
-                    isConnected = false
-                    updateNotification("سرور رله نیاز به تغییر آدرس دارد")
-                    val hint = if (location.contains("cookie_check") || location.contains("accounts.google")) {
-                        "این آدرس پشت صفحه ورود گوگل قرار دارد (کد $statusCode) و برای اپ اندروید قابل استفاده نیست. آدرس سرور رله اختصاصی (Render، Railway یا IP لوکال) را وارد کنید."
-                    } else {
-                        "سرور رله ریدایرکت داد (کد $statusCode به $location). آدرس مستقیم سرور رله را وارد کنید."
-                    }
-                    emitStatus(false, hint)
-                    return
-                }
-
                 if (statusCode != 200 || !bodyStr.contains("\"ok\":true")) {
                     isConnected = false
-                    updateNotification("سرور رله پاسخ معتبر نداد")
-                    emitStatus(false, "سرور رله پاسخ نداد (کد $statusCode). مطمئن شوید سرور Node.js هم‌صدا روی این آدرس اجرا شده است.")
-                    scheduleReconnect(10000L)
+                    updateNotification("سرور محلی پاسخ معتبر نداد")
+                    emitStatus(false, "سرور آفلاین محلی پاسخ نداد (کد $statusCode).")
+                    scheduleReconnect(5000L)
                     return
                 }
 
@@ -236,8 +210,8 @@ class BridgeForegroundService : Service() {
             override fun onOpen(ws: WebSocket, response: Response) {
                 isConnected = true
                 reconnectDelayMs = 4000L
-                updateNotification("متصل به آیفون · کد $code")
-                emitStatus(true, "اتصال زنده برقرار شد (کد $code)")
+                updateNotification("فعال (وای‌فای / هات‌اسپات) · کد $code")
+                emitStatus(true, "سرور آفلاین متصل شد (کد $code)")
                 sendTelemetry(ws)
                 syncContactsToServer(ws)
                 syncMessagesToServer(ws, 80)
@@ -249,21 +223,14 @@ class BridgeForegroundService : Service() {
 
             override fun onClosed(ws: WebSocket, code: Int, reason: String) {
                 isConnected = false
-                emitStatus(false, "اتصال بسته شد؛ تلاش مجدد...")
+                emitStatus(false, "اتصال محلی بسته شد؛ تلاش مجدد...")
                 scheduleReconnect()
             }
 
             override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
                 isConnected = false
-                val httpCode = response?.code
-                val msg = when {
-                    httpCode != null && httpCode in 300..399 ->
-                        "سرور رله ریدایرکت داد (کد $httpCode) و اجازه اتصال WebSocket نداد."
-                    t.message?.contains("Sec-WebSocket-Accept") == true ->
-                        "سرور پاسخ WebSocket نداد (کد ${httpCode ?: "نامشخص"}). آدرس سرور رله را بررسی کنید."
-                    else -> "خطا در اتصال: ${t.message ?: "قطع شبکه"}"
-                }
-                updateNotification("در حال تلاش برای اتصال مجدد...")
+                val msg = "خطا در اتصال محلی: ${t.message ?: "قطع ارتباط"}"
+                updateNotification("در حال راه‌اندازی مجدد...")
                 emitStatus(false, msg)
                 scheduleReconnect()
             }
