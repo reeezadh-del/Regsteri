@@ -1,0 +1,6 @@
+{
+  "name": "هم‌صدا | پل تماس و پیامک اندروید به آیفون",
+  "description": "برنامه هم‌زمان برای انتقال تماس‌ها و پیامک‌های گوشی اندروید به آیفون با امکان برقراری تماس و ارسال پیامک از طریق آیفون",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
