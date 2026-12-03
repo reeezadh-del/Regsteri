@@ -1,15 +1,16 @@
 import {useEffect, useMemo, useState} from 'react';
 import {
+  BatteryCharging,
   Bell,
   MessageCircle,
   Moon,
   Phone,
   QrCode,
-  Smartphone,
+  RefreshCw,
+  Settings,
+  SquarePen,
   Sun,
   Users,
-  Wifi,
-  WifiOff,
 } from 'lucide-react';
 import {ActiveCallOverlay} from './components/ActiveCallOverlay';
 import {AndroidHostPanel} from './components/AndroidHostPanel';
@@ -18,8 +19,36 @@ import {MessagesView} from './components/MessagesView';
 import {PairingSetupModal} from './components/PairingSetupModal';
 import {OfflineIndicator, PWAInstallButton} from './components/PWAInstallButton';
 import {useBridgeSocket} from './hooks/useBridgeSocket';
+import type {SimSlot} from './types/bridge';
 
-type ActiveTab = 'messages' | 'calls' | 'contacts' | 'android';
+type ActiveTab = 'calls' | 'messages' | 'contacts' | 'android';
+
+function SignalBarsSvg({strength = 4, active = true}: {strength?: number; active?: boolean}) {
+  const safe = Math.max(0, Math.min(4, strength));
+  const bars = [4, 7, 10, 13];
+  return (
+    <svg width="16" height="14" viewBox="0 0 16 14" aria-hidden="true" className="shrink-0">
+      {bars.map((h, idx) => {
+        const filled = active && idx < safe;
+        return (
+          <rect
+            key={h}
+            x={idx * 4}
+            y={14 - h}
+            width="2.5"
+            height={h}
+            rx="1"
+            className={
+              filled
+                ? 'fill-zinc-700 dark:fill-zinc-200'
+                : 'fill-zinc-300 dark:fill-zinc-700'
+            }
+          />
+        );
+      })}
+    </svg>
+  );
+}
 
 export default function App() {
   const {
@@ -36,6 +65,10 @@ export default function App() {
     micMuted,
     audioConnected,
     micError,
+    lastUssdResult,
+    syncingContacts,
+    syncingMessages,
+    hasMoreAndroidMessages,
     switchRole,
     setDeviceName,
     joinRoomCode,
@@ -50,12 +83,18 @@ export default function App() {
     ackCommand,
     upsertContact,
     deleteContact,
+    requestSyncContacts,
+    requestSyncMessages,
+    clearUssdResult,
     toggleMicMute,
   } = useBridgeSocket();
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('messages');
   const [pairingOpen, setPairingOpen] = useState(false);
   const [selectedSmsNumber, setSelectedSmsNumber] = useState<string | null>(null);
+  const [composeSignal, setComposeSignal] = useState(0);
+  const [mobileThreadOpen, setMobileThreadOpen] = useState(false);
+
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     const saved = localStorage.getItem('hamseda_theme');
     if (saved === 'dark') return true;
@@ -105,23 +144,38 @@ export default function App() {
     setActiveTab('messages');
   };
 
-  const handleDialNumber = (number: string, contactName?: string) => {
-    void dialCall(number, contactName);
+  const handleDialNumber = (number: string, contactName?: string, simSlot: SimSlot = 1) => {
+    void dialCall(number, contactName, simSlot);
   };
 
+  const handleSyncActiveScope = () => {
+    if (activeTab === 'contacts') {
+      requestSyncContacts();
+    } else if (activeTab === 'messages') {
+      requestSyncMessages(false);
+    } else {
+      requestSyncContacts();
+      requestSyncMessages(false);
+    }
+  };
+
+  const androidBattery = room?.androidDevice.battery;
+  const androidSignal = room?.androidDevice.signalStrength ?? 4;
+  const hasSim2 = (room?.androidDevice.simCards?.length ?? 0) >= 2;
   const navItems: Array<{id: ActiveTab; label: string; count?: number}> = [
+    {id: 'calls', label: 'تماس‌ها'},
     {id: 'messages', label: 'پیام‌ها', count: unreadSmsCount},
-    {id: 'calls', label: 'تلفن و شماره‌گیر'},
     {id: 'contacts', label: 'مخاطبین'},
-    {id: 'android', label: 'اتصال اندروید', count: role === 'android' ? pendingCmdCount : 0},
+    {id: 'android', label: 'تنظیمات', count: role === 'android' ? pendingCmdCount : 0},
   ];
 
+  const isSyncingAny = syncingContacts || syncingMessages;
+
   return (
-    <div className="min-h-screen flex flex-col bg-[#F2F2F7] dark:bg-black text-zinc-900 dark:text-zinc-100 pb-20 md:pb-8">
-      {/* iOS Translucent Frosted Header (Strict 3-Zone Contract) */}
-      <header className="sticky top-0 z-30 h-12 md:h-14 bg-[#F9F9FB]/85 dark:bg-[#161618]/85 backdrop-blur-xl border-b border-zinc-200/80 dark:border-zinc-800/80">
-        <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-8">
-          {/* Zone 1: Single-line Brand Wordmark */}
+    <div className="min-h-screen flex flex-col bg-white dark:bg-black text-zinc-900 dark:text-zinc-100">
+      {/* Desktop Top Bar (Strict 3-Zone Contract) */}
+      <header className="hidden md:block sticky top-0 z-30 h-14 bg-white/85 dark:bg-black/85 backdrop-blur-xl border-b border-zinc-200/70 dark:border-zinc-800/80">
+        <div className="max-w-7xl mx-auto h-full px-6 lg:px-8 flex items-center justify-between gap-8">
           <a
             href="./"
             className="text-lg font-bold tracking-tight text-zinc-900 dark:text-white whitespace-nowrap shrink-0"
@@ -129,8 +183,7 @@ export default function App() {
             هم‌صدا
           </a>
 
-          {/* Zone 2: Clean single-line text nav links */}
-          <nav className="hidden md:flex items-center gap-7 text-sm font-medium">
+          <nav className="flex items-center gap-7 text-sm font-medium">
             {navItems.map((item) => {
               const isActive = activeTab === item.id;
               return (
@@ -140,7 +193,7 @@ export default function App() {
                   onClick={() => setActiveTab(item.id)}
                   className={`py-1 transition-colors whitespace-nowrap shrink-0 border-b-2 ${
                     isActive
-                      ? 'border-[#007AFF] text-[#007AFF] font-semibold'
+                      ? 'border-[#6D38FF] text-[#6D38FF] dark:text-[#9D7BFF] font-semibold'
                       : 'border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
                   }`}
                 >
@@ -151,12 +204,11 @@ export default function App() {
             })}
           </nav>
 
-          {/* Zone 3: Single primary action button */}
           <div className="flex items-center shrink-0">
             <button
               type="button"
               onClick={() => setPairingOpen(true)}
-              className="min-h-[36px] px-3.5 rounded-full bg-[#007AFF] hover:bg-[#0066D6] text-white text-xs font-medium transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              className="min-h-[38px] px-4 rounded-full bg-[#6D38FF] hover:bg-[#5B2BE0] text-white text-xs font-medium transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
             >
               <QrCode className="w-3.5 h-3.5 shrink-0" />
               <span dir="ltr" className="font-mono-tabular">
@@ -167,71 +219,118 @@ export default function App() {
         </div>
       </header>
 
-      {/* iOS Grouped Workspace Status & Mode Bar */}
-      <div className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-3.5 pb-3">
-        <div className="flex flex-wrap items-center justify-between gap-3 py-2.5 px-4 rounded-2xl bg-white dark:bg-[#1C1C1E] border border-zinc-200/80 dark:border-zinc-800 shadow-xs">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-600 dark:text-zinc-300">
-            <span className="inline-flex items-center gap-1.5 font-medium">
-              {wsConnected ? (
-                <Wifi className="w-4 h-4 text-[#34C759]" />
+      {/* Mobile Floating Liquid-Glass Top Bar (hidden when inside an active mobile SMS thread) */}
+      {!(activeTab === 'messages' && mobileThreadOpen) && (
+        <div className="md:hidden sticky top-0 z-30 bg-white/88 dark:bg-black/88 backdrop-blur-xl px-4 pt-2.5 pb-2">
+          <div className="flex items-center justify-between gap-3">
+            {/* Telemetry Island: Live status + SIM 1 + SIM 2 + Battery */}
+            <button
+              type="button"
+              onClick={() => setPairingOpen(true)}
+              aria-label="وضعیت اتصال و سیم‌کارت‌ها"
+              className="min-h-[42px] px-3.5 rounded-full bg-[#F2F2F7]/90 dark:bg-[#1C1C1E]/90 backdrop-blur-xl border border-black/[0.04] dark:border-white/[0.08] shadow-xs flex items-center gap-2.5 text-xs text-zinc-700 dark:text-zinc-200 tabular-nums"
+            >
+              <span
+                className={`w-2 h-2 rounded-full shrink-0 ${
+                  presence.androidOnline
+                    ? 'bg-[#34C759]'
+                    : wsConnected
+                      ? 'bg-amber-500'
+                      : 'bg-zinc-400'
+                }`}
+              />
+              <span className="inline-flex items-center gap-1" dir="ltr">
+                <span className="text-[11px] font-medium">1</span>
+                <SignalBarsSvg strength={androidSignal} active={presence.androidOnline} />
+                <span className="text-[11px] text-zinc-400">4</span>
+              </span>
+              <span className="inline-flex items-center gap-1" dir="ltr">
+                <span className="text-[11px] font-medium">2</span>
+                <SignalBarsSvg strength={hasSim2 ? androidSignal : 3} active={presence.androidOnline} />
+                <span className="text-[11px] text-zinc-400">{hasSim2 ? 4 : '-'}</span>
+              </span>
+              <span className="inline-flex items-center gap-1 text-zinc-600 dark:text-zinc-300" dir="ltr">
+                <BatteryCharging className="w-4 h-4 text-zinc-500 dark:text-zinc-400" />
+                <span className="text-xs font-medium">
+                  {androidBattery !== undefined ? `${androidBattery}%` : '--%'}
+                </span>
+              </span>
+            </button>
+
+            {/* Right Twin Frosted Action Capsule */}
+            <div className="min-h-[42px] px-1.5 rounded-full bg-[#F2F2F7]/90 dark:bg-[#1C1C1E]/90 backdrop-blur-xl border border-black/[0.04] dark:border-white/[0.08] shadow-xs flex items-center gap-0.5 shrink-0">
+              <button
+                type="button"
+                onClick={handleSyncActiveScope}
+                disabled={!presence.androidOnline || isSyncingAny}
+                aria-label="همگام‌سازی با اندروید"
+                className="w-9 h-9 rounded-full flex items-center justify-center text-[#6D38FF] dark:text-[#9D7BFF] disabled:opacity-40 active:scale-95 transition-transform"
+              >
+                <RefreshCw className={`w-4 h-4 ${isSyncingAny ? 'animate-spin' : ''}`} />
+              </button>
+
+              {activeTab === 'messages' ? (
+                <button
+                  type="button"
+                  onClick={() => setComposeSignal((n) => n + 1)}
+                  aria-label="پیامک جدید"
+                  className="w-9 h-9 rounded-full flex items-center justify-center text-[#6D38FF] dark:text-[#9D7BFF] active:scale-95 transition-transform"
+                >
+                  <SquarePen className="w-4 h-4" />
+                </button>
               ) : (
-                <WifiOff className="w-4 h-4 text-amber-500" />
+                <button
+                  type="button"
+                  onClick={() => setDarkMode((d) => !d)}
+                  aria-label={darkMode ? 'حالت روشن' : 'حالت تاریک'}
+                  className="w-9 h-9 rounded-full flex items-center justify-center text-[#6D38FF] dark:text-[#9D7BFF] active:scale-95 transition-transform"
+                >
+                  {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+                </button>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Desktop Compact Telemetry & Quick Mode Strip */}
+      <div className="hidden md:block max-w-7xl w-full mx-auto px-6 lg:px-8 pt-3 pb-2">
+        <div className="flex flex-wrap items-center justify-between gap-3 py-2 px-4 rounded-full bg-[#F2F2F7]/80 dark:bg-[#1C1C1E]/90 border border-zinc-200/70 dark:border-zinc-800">
+          <div className="flex items-center gap-3 text-xs text-zinc-600 dark:text-zinc-300 tabular-nums">
+            <span className="inline-flex items-center gap-1.5 font-medium">
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  presence.androidOnline ? 'bg-[#34C759]' : wsConnected ? 'bg-amber-500' : 'bg-zinc-400'
+                }`}
+              />
               <span>{wsConnected ? 'پل زنده متصل' : 'در حال اتصال...'}</span>
             </span>
             <span aria-hidden="true" className="text-zinc-300 dark:text-zinc-700">·</span>
             <span>
               اندروید: {presence.androidOnline ? 'آنلاین' : 'آفلاین'}
-              {room?.androidDevice.battery !== undefined ? ` (${room.androidDevice.battery}%)` : ''}
+              {androidBattery !== undefined ? ` (${androidBattery}%)` : ''}
             </span>
             <span aria-hidden="true" className="text-zinc-300 dark:text-zinc-700">·</span>
             <span>آیفون: {presence.iphoneOnline ? 'آنلاین' : 'آفلاین'}</span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center p-0.5 rounded-[10px] bg-zinc-100 dark:bg-zinc-800">
-              <button
-                type="button"
-                onClick={() => switchRole('iphone')}
-                className={`min-h-[34px] px-3 rounded-[8px] text-xs font-medium transition-all whitespace-nowrap ${
-                  role === 'iphone'
-                    ? 'bg-white dark:bg-[#2C2C2E] text-zinc-900 dark:text-white shadow-xs'
-                    : 'text-zinc-600 dark:text-zinc-400'
-                }`}
-              >
-                نمای آیفون
-              </button>
-              <button
-                type="button"
-                onClick={() => switchRole('android')}
-                className={`min-h-[34px] px-3 rounded-[8px] text-xs font-medium transition-all whitespace-nowrap ${
-                  role === 'android'
-                    ? 'bg-white dark:bg-[#2C2C2E] text-zinc-900 dark:text-white shadow-xs'
-                    : 'text-zinc-600 dark:text-zinc-400'
-                }`}
-              >
-                حالت اندروید
-              </button>
-            </div>
-
+          <div className="flex items-center gap-2">
             {notifPermission === 'default' && (
               <button
                 type="button"
                 onClick={() => void requestNotificationPermission()}
-                className="min-h-[38px] px-3 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-xs font-medium text-zinc-800 dark:text-zinc-200 hover:bg-zinc-200/70 dark:hover:bg-zinc-700 inline-flex items-center gap-1.5 whitespace-nowrap"
+                className="min-h-[34px] px-3 rounded-full bg-white dark:bg-[#2C2C2E] text-xs font-medium text-zinc-800 dark:text-zinc-200 inline-flex items-center gap-1.5 shadow-xs"
               >
-                <Bell className="w-3.5 h-3.5 text-[#007AFF]" />
+                <Bell className="w-3.5 h-3.5 text-[#6D38FF]" />
                 <span>اعلان زنده</span>
               </button>
             )}
-
             <PWAInstallButton />
-
             <button
               type="button"
               onClick={() => setDarkMode((d) => !d)}
               aria-label={darkMode ? 'حالت روشن' : 'حالت تاریک'}
-              className="min-h-[38px] min-w-[38px] rounded-xl bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200/70 dark:hover:bg-zinc-700"
+              className="min-h-[34px] min-w-[34px] rounded-full bg-white dark:bg-[#2C2C2E] flex items-center justify-center text-zinc-700 dark:text-zinc-200 shadow-xs"
             >
               {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
@@ -240,34 +339,34 @@ export default function App() {
       </div>
 
       {/* Main Content Viewport */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-1">
+      <main className="flex-1 max-w-7xl w-full mx-auto md:px-6 lg:px-8 pt-1">
         {errorMsg && (
-          <div className="mb-4 rounded-2xl border border-[#FF3B30]/30 bg-[#FF3B30]/10 px-4 py-3 text-xs text-[#FF3B30]">
+          <div className="mx-4 md:mx-0 mb-3 rounded-2xl border border-[#FF3B30]/30 bg-[#FF3B30]/10 px-4 py-3 text-xs text-[#FF3B30]">
             {errorMsg}
           </div>
         )}
 
         {isInitializing ? (
-          <div className="rounded-[22px] bg-white dark:bg-[#1C1C1E] border border-zinc-200/80 dark:border-zinc-800 p-10 space-y-4">
+          <div className="mx-4 md:mx-0 rounded-[26px] bg-[#F2F2F7]/50 dark:bg-[#1C1C1E] p-10 space-y-4">
             <div className="h-5 w-48 bg-zinc-200 dark:bg-zinc-800 rounded animate-pulse" />
             <div className="h-4 w-72 bg-zinc-100 dark:bg-zinc-800/60 rounded animate-pulse" />
             <div className="h-64 w-full bg-zinc-100 dark:bg-zinc-800/40 rounded-2xl animate-pulse" />
           </div>
         ) : !room ? (
-          <div className="rounded-[22px] bg-white dark:bg-[#1C1C1E] border border-zinc-200/80 dark:border-zinc-800 p-8 sm:p-10 text-center space-y-4 shadow-xs">
-            <div className="mx-auto w-12 h-12 rounded-2xl bg-[#007AFF]/10 text-[#007AFF] flex items-center justify-center">
+          <div className="mx-4 md:mx-0 rounded-[26px] bg-[#F2F2F7]/60 dark:bg-[#1C1C1E] border border-zinc-200/70 dark:border-zinc-800 p-8 sm:p-10 text-center space-y-4">
+            <div className="mx-auto w-12 h-12 rounded-2xl bg-[#6D38FF]/12 text-[#6D38FF] flex items-center justify-center">
               <QrCode className="w-6 h-6" />
             </div>
             <h2 className="text-base font-bold text-zinc-900 dark:text-white">
               سرور رله هم‌صدا هنوز متصل نشده است
             </h2>
             <p className="max-w-md mx-auto text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
-              برای برقراری ارتباط زنده بین گوشی اندروید و آیفون از روی گیت‌هاب، سرور رله Node.js را روی Render، Railway یا سیستم خودتان اجرا کرده و آدرس آن را وارد کنید.
+              برای برقراری ارتباط زنده بین گوشی اندروید و آیفون از روی گیت‌هاب، سرور رله Node.js را اجرا کرده و آدرس آن را وارد کنید.
             </p>
             <button
               type="button"
               onClick={() => setPairingOpen(true)}
-              className="min-h-[44px] px-6 rounded-xl bg-[#007AFF] hover:bg-[#0066D6] text-white text-xs font-medium inline-flex items-center gap-2"
+              className="min-h-[44px] px-6 rounded-full bg-[#6D38FF] hover:bg-[#5B2BE0] text-white text-xs font-medium inline-flex items-center gap-2"
             >
               <QrCode className="w-4 h-4" />
               <span>تنظیم آدرس سرور رله</span>
@@ -279,11 +378,18 @@ export default function App() {
               <MessagesView
                 messages={room.messages}
                 contacts={room.contacts}
+                androidSimCards={room.androidDevice.simCards}
+                androidOnline={presence.androidOnline}
+                syncingMessages={syncingMessages}
+                hasMoreAndroidMessages={hasMoreAndroidMessages}
                 initialSelectedNumber={selectedSmsNumber}
+                composeSignal={composeSignal}
                 onClearInitialSelected={() => setSelectedSmsNumber(null)}
+                onThreadOpenChange={setMobileThreadOpen}
                 onSendSms={sendSms}
                 onMarkRead={markThreadRead}
                 onDialNumber={handleDialNumber}
+                onSyncMessages={requestSyncMessages}
               />
             )}
 
@@ -292,6 +398,12 @@ export default function App() {
                 calls={room.calls}
                 contacts={room.contacts}
                 mode={activeTab}
+                androidDevice={room.androidDevice}
+                androidOnline={presence.androidOnline}
+                syncingContacts={syncingContacts}
+                lastUssdResult={lastUssdResult}
+                onClearUssdResult={clearUssdResult}
+                onSyncContacts={requestSyncContacts}
                 onDialNumber={handleDialNumber}
                 onOpenSmsThread={handleOpenSmsThread}
                 onUpsertContact={upsertContact}
@@ -300,70 +412,149 @@ export default function App() {
             )}
 
             {activeTab === 'android' && (
-              <AndroidHostPanel
-                room={room}
-                role={role}
-                relayBaseUrl={relayBaseUrl}
-                androidOnline={presence.androidOnline}
-                iphoneOnline={presence.iphoneOnline}
-                onSwitchRole={switchRole}
-                onAckCommand={ackCommand}
-                onIngestSms={ingestAndroidSms}
-                onTriggerIncomingCall={(from, name) => void triggerAndroidIncomingCall(from, name)}
-              />
+              <div className="px-4 md:px-0 pb-24 md:pb-8 space-y-5">
+                {/* Quick iOS Settings Controls Card */}
+                <div className="rounded-[24px] bg-[#F2F2F7]/70 dark:bg-[#1C1C1E] border border-zinc-200/70 dark:border-zinc-800 p-5 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-1 p-1 rounded-full bg-white dark:bg-zinc-900">
+                    <button
+                      type="button"
+                      onClick={() => switchRole('iphone')}
+                      className={`min-h-[36px] px-4 rounded-full text-xs font-medium transition-all whitespace-nowrap ${
+                        role === 'iphone'
+                          ? 'bg-[#6D38FF] text-white shadow-xs'
+                          : 'text-zinc-600 dark:text-zinc-400'
+                      }`}
+                    >
+                      نمای آیفون
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => switchRole('android')}
+                      className={`min-h-[36px] px-4 rounded-full text-xs font-medium transition-all whitespace-nowrap ${
+                        role === 'android'
+                          ? 'bg-[#6D38FF] text-white shadow-xs'
+                          : 'text-zinc-600 dark:text-zinc-400'
+                      }`}
+                    >
+                      حالت اندروید
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPairingOpen(true)}
+                      className="min-h-[40px] px-4 rounded-full bg-[#6D38FF] text-white text-xs font-medium inline-flex items-center gap-1.5"
+                    >
+                      <QrCode className="w-3.5 h-3.5" />
+                      <span dir="ltr" className="font-mono-tabular">
+                        کد {roomCode}
+                      </span>
+                    </button>
+                    <PWAInstallButton />
+                    {notifPermission === 'default' && (
+                      <button
+                        type="button"
+                        onClick={() => void requestNotificationPermission()}
+                        className="min-h-[40px] px-3.5 rounded-full bg-white dark:bg-zinc-900 text-xs font-medium inline-flex items-center gap-1.5"
+                      >
+                        <Bell className="w-3.5 h-3.5 text-[#6D38FF]" />
+                        <span>اعلان زنده</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setDarkMode((d) => !d)}
+                      className="min-h-[40px] px-3.5 rounded-full bg-white dark:bg-zinc-900 text-xs font-medium inline-flex items-center gap-1.5"
+                    >
+                      {darkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+                      <span>{darkMode ? 'روشن' : 'تاریک'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                <AndroidHostPanel
+                  room={room}
+                  role={role}
+                  relayBaseUrl={relayBaseUrl}
+                  androidOnline={presence.androidOnline}
+                  iphoneOnline={presence.iphoneOnline}
+                  onSwitchRole={switchRole}
+                  onAckCommand={ackCommand}
+                  onIngestSms={ingestAndroidSms}
+                  onTriggerIncomingCall={(from, name) => void triggerAndroidIncomingCall(from, name)}
+                />
+              </div>
             )}
           </>
         )}
       </main>
 
-      {/* Authentic iPhone Translucent Bottom Tab Bar */}
-      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-16 pb-safe bg-[#F9F9FB]/88 dark:bg-[#161618]/88 backdrop-blur-xl border-t border-zinc-200/80 dark:border-zinc-800/80 grid grid-cols-4 items-center">
-        <button
-          type="button"
-          onClick={() => setActiveTab('messages')}
-          className={`flex flex-col items-center justify-center min-h-[44px] ${
-            activeTab === 'messages' ? 'text-[#007AFF]' : 'text-zinc-500 dark:text-zinc-400'
-          }`}
-        >
-          <MessageCircle className="w-[22px] h-[22px]" />
-          <span className="text-[10px] font-medium mt-1">
-            پیام‌ها{unreadSmsCount > 0 ? ` (${unreadSmsCount})` : ''}
-          </span>
-        </button>
+      {/* Authentic iOS 26 Floating Liquid-Glass Bottom Dock */}
+      {!(activeTab === 'messages' && mobileThreadOpen) && (
+        <nav className="md:hidden fixed bottom-3 left-4 right-4 z-40 pb-safe">
+          <div className="rounded-full bg-white/88 dark:bg-[#1C1C1E]/90 backdrop-blur-2xl border border-black/[0.06] dark:border-white/[0.1] shadow-[0_10px_32px_rgba(0,0,0,0.12)] px-1.5 py-1.5 grid grid-cols-4 items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setActiveTab('calls')}
+              className={`flex flex-col items-center justify-center min-h-[48px] rounded-full transition-colors ${
+                activeTab === 'calls'
+                  ? 'bg-zinc-200/75 dark:bg-white/12 text-[#6D38FF] dark:text-[#9D7BFF]'
+                  : 'text-zinc-700 dark:text-zinc-300'
+              }`}
+            >
+              <Phone className="w-[20px] h-[20px]" />
+              <span className="text-[10px] font-semibold mt-0.5">تماس‌ها</span>
+            </button>
 
-        <button
-          type="button"
-          onClick={() => setActiveTab('calls')}
-          className={`flex flex-col items-center justify-center min-h-[44px] ${
-            activeTab === 'calls' ? 'text-[#007AFF]' : 'text-zinc-500 dark:text-zinc-400'
-          }`}
-        >
-          <Phone className="w-[22px] h-[22px]" />
-          <span className="text-[10px] font-medium mt-1">تلفن</span>
-        </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('messages')}
+              className={`relative flex flex-col items-center justify-center min-h-[48px] rounded-full transition-colors ${
+                activeTab === 'messages'
+                  ? 'bg-zinc-200/75 dark:bg-white/12 text-[#6D38FF] dark:text-[#9D7BFF]'
+                  : 'text-zinc-700 dark:text-zinc-300'
+              }`}
+            >
+              <div className="relative">
+                <MessageCircle className="w-[20px] h-[20px]" />
+                {unreadSmsCount > 0 && (
+                  <span className="absolute -top-1.5 -left-2.5 min-w-[17px] h-[17px] px-1 rounded-full bg-[#6D38FF] text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
+                    {unreadSmsCount > 99 ? '99+' : unreadSmsCount}
+                  </span>
+                )}
+              </div>
+              <span className="text-[10px] font-semibold mt-0.5">پیام‌ها</span>
+            </button>
 
-        <button
-          type="button"
-          onClick={() => setActiveTab('contacts')}
-          className={`flex flex-col items-center justify-center min-h-[44px] ${
-            activeTab === 'contacts' ? 'text-[#007AFF]' : 'text-zinc-500 dark:text-zinc-400'
-          }`}
-        >
-          <Users className="w-[22px] h-[22px]" />
-          <span className="text-[10px] font-medium mt-1">مخاطبین</span>
-        </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('contacts')}
+              className={`flex flex-col items-center justify-center min-h-[48px] rounded-full transition-colors ${
+                activeTab === 'contacts'
+                  ? 'bg-zinc-200/75 dark:bg-white/12 text-[#6D38FF] dark:text-[#9D7BFF]'
+                  : 'text-zinc-700 dark:text-zinc-300'
+              }`}
+            >
+              <Users className="w-[20px] h-[20px]" />
+              <span className="text-[10px] font-semibold mt-0.5">مخاطبین</span>
+            </button>
 
-        <button
-          type="button"
-          onClick={() => setActiveTab('android')}
-          className={`flex flex-col items-center justify-center min-h-[44px] ${
-            activeTab === 'android' ? 'text-[#007AFF]' : 'text-zinc-500 dark:text-zinc-400'
-          }`}
-        >
-          <Smartphone className="w-[22px] h-[22px]" />
-          <span className="text-[10px] font-medium mt-1">اندروید</span>
-        </button>
-      </nav>
+            <button
+              type="button"
+              onClick={() => setActiveTab('android')}
+              className={`flex flex-col items-center justify-center min-h-[48px] rounded-full transition-colors ${
+                activeTab === 'android'
+                  ? 'bg-zinc-200/75 dark:bg-white/12 text-[#6D38FF] dark:text-[#9D7BFF]'
+                  : 'text-zinc-700 dark:text-zinc-300'
+              }`}
+            >
+              <Settings className="w-[20px] h-[20px]" />
+              <span className="text-[10px] font-semibold mt-0.5">تنظیمات</span>
+            </button>
+          </div>
+        </nav>
+      )}
 
       {/* Modals & Overlays */}
       <PairingSetupModal

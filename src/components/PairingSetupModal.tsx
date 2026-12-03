@@ -111,7 +111,7 @@ export const PairingSetupModal: React.FC<PairingSetupModalProps> = ({
       <div className="w-full max-w-xl rounded-[24px] bg-white dark:bg-[#1C1C1E] border border-zinc-200/80 dark:border-zinc-800 shadow-2xl overflow-hidden my-auto">
         <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-200/80 dark:border-zinc-800">
           <div className="flex items-center gap-2.5">
-            <QrCode className="w-5 h-5 text-[#007AFF]" />
+            <QrCode className="w-5 h-5 text-[#6D38FF]" />
             <h2 className="text-base font-bold text-zinc-900 dark:text-white">
               جفت‌سازی آیفون و اندروید
             </h2>
@@ -170,7 +170,7 @@ export const PairingSetupModal: React.FC<PairingSetupModalProps> = ({
                 type="text"
                 value={nameDraft}
                 onChange={(e) => setNameDraft(e.target.value)}
-                className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 text-base text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#6D38FF]"
               />
             </div>
             <button
@@ -229,7 +229,7 @@ export const PairingSetupModal: React.FC<PairingSetupModalProps> = ({
                 <button
                   type="button"
                   onClick={() => copyText('url', partnerUrl)}
-                  className="min-h-[40px] px-3.5 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-700 inline-flex items-center gap-1.5 whitespace-nowrap"
+                  className="min-h-[40px] px-3.5 rounded-lg bg-[#6D38FF] text-white text-xs font-medium hover:bg-[#5B2BE0] inline-flex items-center gap-1.5 whitespace-nowrap"
                 >
                   {copiedKey === 'url' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                   <span>
@@ -270,7 +270,7 @@ export const PairingSetupModal: React.FC<PairingSetupModalProps> = ({
                 placeholder="492817"
                 value={inputCode}
                 onChange={(e) => setInputCode(e.target.value)}
-                className="flex-1 min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-4 text-sm font-mono-tabular tracking-widest text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                className="flex-1 min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-4 text-base font-mono-tabular tracking-widest text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#6D38FF]"
               />
               <button
                 type="submit"
@@ -298,7 +298,7 @@ export const PairingSetupModal: React.FC<PairingSetupModalProps> = ({
                   setRelayTestStatus(null);
                 }}
                 placeholder="https://hamseda-relay.onrender.com"
-                className="flex-1 min-w-[200px] min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 text-xs font-mono-tabular text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                className="flex-1 min-w-[200px] min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 text-base font-mono-tabular text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-[#6D38FF]"
               />
               <button
                 type="button"
@@ -346,7 +346,7 @@ export const PairingSetupModal: React.FC<PairingSetupModalProps> = ({
                     setTimeout(() => setRelaySaved(false), 2000);
                   }
                 }}
-                className="min-h-[42px] px-4 rounded-xl bg-[#007AFF] text-white text-xs font-medium hover:bg-[#0066D6] whitespace-nowrap"
+                className="min-h-[42px] px-4 rounded-xl bg-[#6D38FF] text-white text-xs font-medium hover:bg-[#5B2BE0] whitespace-nowrap"
               >
                 {relaySaved ? 'ذخیره شد' : 'اعمال سرور'}
               </button>

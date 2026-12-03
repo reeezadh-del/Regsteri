@@ -29,6 +29,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var deviceNameInput: EditText
     private lateinit var toggleButton: Button
     private lateinit var testRelayButton: Button
+    private lateinit var syncNowButton: Button
     private lateinit var statusText: TextView
     private lateinit var logText: TextView
 
@@ -61,6 +62,7 @@ class MainActivity : AppCompatActivity() {
         deviceNameInput = findViewById(R.id.input_device_name)
         toggleButton = findViewById(R.id.btn_toggle_bridge)
         testRelayButton = findViewById(R.id.btn_test_relay)
+        syncNowButton = findViewById(R.id.btn_sync_now)
         statusText = findViewById(R.id.txt_status)
         logText = findViewById(R.id.txt_logs)
 
@@ -72,6 +74,15 @@ class MainActivity : AppCompatActivity() {
 
         testRelayButton.setOnClickListener {
             testRelayServer()
+        }
+
+        syncNowButton.setOnClickListener {
+            if (!BridgeForegroundService.isSocketConnected()) {
+                statusText.text = "ابتدا پل را متصل کنید، سپس همگام‌سازی را بزنید."
+            } else {
+                BridgeForegroundService.requestSync(this, 100)
+                appendLog("درخواست همگام‌سازی مخاطبین و پیامک‌ها ارسال شد...")
+            }
         }
 
         toggleButton.setOnClickListener {

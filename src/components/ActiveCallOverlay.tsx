@@ -57,6 +57,7 @@ export const ActiveCallOverlay: React.FC<ActiveCallOverlayProps> = ({
           {activeCall.direction === 'incoming'
             ? 'تماس ورودی از گوشی اندروید'
             : 'تماس خروجی از سیم‌کارت اندروید'}
+          {activeCall.simSlot ? ` · سیم‌کارت ${activeCall.simSlot === 1 ? '۱' : '۲'}` : ''}
         </div>
 
         <h3 className="mt-3 text-3xl font-bold tracking-tight text-white">

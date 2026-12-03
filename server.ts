@@ -13,6 +13,8 @@ import type {
   DeviceRole,
   PendingCommand,
   RoomPresence,
+  SimCardInfo,
+  SimSlot,
   SmsMessage,
 } from './src/types/bridge.ts';
 
@@ -160,18 +162,40 @@ function sendToRole(code: string, targetRole: DeviceRole, event: string, payload
   }
 }
 
-function normalizePhone(input: string): string {
-  const trimmed = input.trim();
-  // Convert Persian/Arabic digits to ASCII digits
-  const converted = trimmed
+function normalizeDigitsOnly(input: string): string {
+  return input
+    .trim()
     .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
     .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+}
+
+function normalizePhone(input: string): string {
+  return normalizeDigitsOnly(input).replace(/[^\d+]/g, '');
+}
+
+function normalizeDialTarget(input: string): string {
+  return normalizeDigitsOnly(input).replace(/[^\d+*#]/g, '');
+}
+
+function normalizeSmsAddress(input: string): string {
+  const converted = normalizeDigitsOnly(input);
+  if (!converted) return '';
+  if (/[a-zA-Z\u0600-\u06FF]/.test(converted)) {
+    return converted.slice(0, 48);
+  }
   return converted.replace(/[^\d+]/g, '');
+}
+
+function parseSimSlot(raw: unknown): SimSlot | undefined {
+  if (raw === 1 || raw === '1') return 1;
+  if (raw === 2 || raw === '2') return 2;
+  return undefined;
 }
 
 function resolveContactName(room: BridgeRoom, phone: string, explicitName?: string): string | undefined {
   if (explicitName && explicitName.trim()) return explicitName.trim();
   const normalized = normalizePhone(phone);
+  if (!normalized) return undefined;
   const match = room.contacts.find((c) => {
     const cn = normalizePhone(c.number);
     return cn === normalized || (cn.length >= 9 && normalized.endsWith(cn.slice(-9)));
@@ -197,7 +221,7 @@ async function startServer(): Promise<void> {
   loadRoomsFromDisk();
 
   const app = express();
-  app.use(express.json({limit: '1mb'}));
+  app.use(express.json({limit: '5mb'}));
   app.use((req, res, next) => {
     res.header('Access-Control-Allow-Origin', '*');
     res.header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
@@ -260,7 +284,7 @@ async function startServer(): Promise<void> {
     const contactNameRaw = typeof req.body?.contactName === 'string' ? req.body.contactName : undefined;
     const msgId = typeof req.body?.id === 'string' && req.body.id ? req.body.id : crypto.randomUUID();
 
-    const from = normalizePhone(fromRaw);
+    const from = normalizeSmsAddress(fromRaw);
     if (!from || !bodyText.trim()) {
       res.status(400).json({error: 'Both "from" and "body" are required.'});
       return;
@@ -282,6 +306,7 @@ async function startServer(): Promise<void> {
       status: 'received',
       timestamp: new Date().toISOString(),
       read: false,
+      simSlot: parseSimSlot(req.body?.simSlot),
     };
 
     room.messages.push(msg);
@@ -544,7 +569,7 @@ async function startServer(): Promise<void> {
       if (event === 'sms:incoming') {
         const id = typeof payload.id === 'string' && payload.id ? payload.id : crypto.randomUUID();
         if (activeRoom.messages.some((m) => m.id === id)) return;
-        const from = normalizePhone(String(payload.from || ''));
+        const from = normalizeSmsAddress(String(payload.from || ''));
         const body = String(payload.body || '').trim();
         if (!from || !body) return;
         const msg: SmsMessage = {
@@ -560,6 +585,7 @@ async function startServer(): Promise<void> {
           status: 'received',
           timestamp: new Date().toISOString(),
           read: false,
+          simSlot: parseSimSlot(payload.simSlot),
         };
         activeRoom.messages.push(msg);
         schedulePersist();
@@ -567,9 +593,10 @@ async function startServer(): Promise<void> {
       } else if (event === 'sms:send') {
         const id = typeof payload.id === 'string' && payload.id ? payload.id : crypto.randomUUID();
         if (activeRoom.messages.some((m) => m.id === id)) return;
-        const to = normalizePhone(String(payload.to || ''));
+        const to = normalizeSmsAddress(String(payload.to || ''));
         const body = String(payload.body || '').trim();
         if (!to || !body) return;
+        const simSlot = parseSimSlot(payload.simSlot);
 
         const msg: SmsMessage = {
           id,
@@ -584,11 +611,12 @@ async function startServer(): Promise<void> {
           status: 'queued',
           timestamp: new Date().toISOString(),
           read: true,
+          simSlot,
         };
         const cmd: PendingCommand = {
           id: crypto.randomUUID(),
           type: 'send_sms',
-          payload: {messageId: id, to, body},
+          payload: {messageId: id, to, body, simSlot},
           status: 'pending',
           createdAt: new Date().toISOString(),
         };
@@ -613,7 +641,7 @@ async function startServer(): Promise<void> {
           broadcast(code, 'sms:updated', msg);
         }
       } else if (event === 'sms:mark_read') {
-        const threadNumber = normalizePhone(String(payload.threadNumber || ''));
+        const threadNumber = normalizeSmsAddress(String(payload.threadNumber || ''));
         let changed = false;
         for (const msg of activeRoom.messages) {
           if (msg.threadNumber === threadNumber && !msg.read) {
@@ -630,6 +658,7 @@ async function startServer(): Promise<void> {
         if (activeRoom.calls.some((c) => c.id === id)) return;
         const number = normalizePhone(String(payload.from || payload.number || ''));
         if (!number) return;
+        const simSlot = parseSimSlot(payload.simSlot);
         const call: CallRecord = {
           id,
           number,
@@ -642,6 +671,7 @@ async function startServer(): Promise<void> {
           status: 'ringing',
           startedAt: new Date().toISOString(),
           durationSec: 0,
+          simSlot,
         };
         activeRoom.calls.unshift(call);
         schedulePersist();
@@ -649,25 +679,31 @@ async function startServer(): Promise<void> {
       } else if (event === 'call:dial') {
         const id = typeof payload.id === 'string' && payload.id ? payload.id : crypto.randomUUID();
         if (activeRoom.calls.some((c) => c.id === id)) return;
-        const number = normalizePhone(String(payload.to || payload.number || ''));
+        const number = normalizeDialTarget(String(payload.to || payload.number || ''));
         if (!number) return;
+        const simSlot: SimSlot = parseSimSlot(payload.simSlot) || 1;
+        const isUssd = number.includes('*') || number.includes('#');
         const call: CallRecord = {
           id,
           number,
-          contactName: resolveContactName(
-            activeRoom,
-            number,
-            typeof payload.contactName === 'string' ? payload.contactName : undefined
-          ),
+          contactName: isUssd
+            ? 'کد دستوری USSD'
+            : resolveContactName(
+                activeRoom,
+                number,
+                typeof payload.contactName === 'string' ? payload.contactName : undefined
+              ),
           direction: 'outgoing',
-          status: 'ringing',
+          status: isUssd ? 'ended' : 'ringing',
           startedAt: new Date().toISOString(),
+          endedAt: isUssd ? new Date().toISOString() : undefined,
           durationSec: 0,
+          simSlot,
         };
         const cmd: PendingCommand = {
           id: crypto.randomUUID(),
           type: 'dial_call',
-          payload: {callId: id, to: number},
+          payload: {callId: id, to: number, simSlot},
           status: 'pending',
           createdAt: new Date().toISOString(),
         };
@@ -741,6 +777,32 @@ async function startServer(): Promise<void> {
           if (typeof payload.signalStrength === 'number') {
             activeRoom.androidDevice.signalStrength = Math.max(0, Math.min(4, Math.round(payload.signalStrength)));
           }
+          if (Array.isArray(payload.simCards)) {
+            const parsedSims: SimCardInfo[] = [];
+            for (const item of payload.simCards) {
+              if (!item || typeof item !== 'object') continue;
+              const obj = item as Record<string, unknown>;
+              const slot = parseSimSlot(obj.slot);
+              if (!slot) continue;
+              const displayName =
+                typeof obj.displayName === 'string' && obj.displayName.trim()
+                  ? obj.displayName.trim().slice(0, 32)
+                  : `سیم‌کارت ${slot}`;
+              const carrierName =
+                typeof obj.carrierName === 'string' && obj.carrierName.trim()
+                  ? obj.carrierName.trim().slice(0, 32)
+                  : displayName;
+              const number =
+                typeof obj.number === 'string' && obj.number.trim()
+                  ? obj.number.trim().slice(0, 24)
+                  : undefined;
+              if (!parsedSims.some((s) => s.slot === slot)) {
+                parsedSims.push({slot, displayName, carrierName, number});
+              }
+            }
+            parsedSims.sort((a, b) => a.slot - b.slot);
+            activeRoom.androidDevice.simCards = parsedSims;
+          }
           activeRoom.androidDevice.lastSeenAt = new Date().toISOString();
           schedulePersist();
           broadcast(code, 'device:updated', {
@@ -759,6 +821,7 @@ async function startServer(): Promise<void> {
           name,
           number,
           notes: typeof payload.notes === 'string' ? payload.notes.trim() : undefined,
+          source: 'manual',
         };
         if (existingIdx >= 0) {
           activeRoom.contacts[existingIdx] = contact;
@@ -780,6 +843,119 @@ async function startServer(): Promise<void> {
         activeRoom.contacts = activeRoom.contacts.filter((c) => c.id !== id);
         schedulePersist();
         broadcast(code, 'contacts:sync', activeRoom.contacts);
+      } else if (event === 'contacts:bulk_sync') {
+        const incoming = Array.isArray(payload.contacts) ? payload.contacts : [];
+        const manualContacts = activeRoom.contacts.filter((c) => c.source !== 'android');
+        const mergedMap = new Map<string, BridgeContact>();
+        for (const mc of manualContacts) {
+          mergedMap.set(mc.number, mc);
+        }
+        for (const rawItem of incoming) {
+          if (!rawItem || typeof rawItem !== 'object') continue;
+          const item = rawItem as Record<string, unknown>;
+          const number = normalizePhone(String(item.number || ''));
+          const name = String(item.name || '').trim();
+          if (!number || !name) continue;
+          const existing = mergedMap.get(number);
+          if (existing && existing.source === 'manual') continue;
+          mergedMap.set(number, {
+            id:
+              typeof item.id === 'string' && item.id
+                ? item.id
+                : `android-contact-${number}`,
+            name: name.slice(0, 64),
+            number,
+            source: 'android',
+          });
+        }
+        activeRoom.contacts = Array.from(mergedMap.values()).sort((a, b) =>
+          a.name.localeCompare(b.name, 'fa')
+        );
+        for (const m of activeRoom.messages) {
+          const resolved = resolveContactName(activeRoom, m.threadNumber, m.contactName);
+          if (resolved) m.contactName = resolved;
+        }
+        for (const c of activeRoom.calls) {
+          const resolved = resolveContactName(activeRoom, c.number, c.contactName);
+          if (resolved) c.contactName = resolved;
+        }
+        activeRoom.androidDevice.lastSeenAt = new Date().toISOString();
+        schedulePersist();
+        broadcast(code, 'contacts:sync', activeRoom.contacts);
+        broadcast(code, 'room:sync', {room: activeRoom, presence: computePresence(code)});
+      } else if (event === 'sms:bulk_sync') {
+        const incoming = Array.isArray(payload.messages) ? payload.messages : [];
+        const existingIds = new Set(activeRoom.messages.map((m) => m.id));
+        for (const rawItem of incoming) {
+          if (!rawItem || typeof rawItem !== 'object') continue;
+          const item = rawItem as Record<string, unknown>;
+          const id =
+            typeof item.id === 'string' && item.id
+              ? item.id
+              : `android-sms-${crypto.randomUUID()}`;
+          if (existingIds.has(id)) continue;
+          const address = normalizeSmsAddress(String(item.threadNumber || item.from || ''));
+          const body = String(item.body || '').trim();
+          if (!address || !body) continue;
+          const direction = item.direction === 'outgoing' ? 'outgoing' : 'incoming';
+          const parsedTime =
+            typeof item.timestamp === 'string' && !Number.isNaN(Date.parse(item.timestamp))
+              ? new Date(item.timestamp).toISOString()
+              : typeof item.timestamp === 'number' && Number.isFinite(item.timestamp)
+                ? new Date(item.timestamp).toISOString()
+                : new Date().toISOString();
+          existingIds.add(id);
+          activeRoom.messages.push({
+            id,
+            threadNumber: address,
+            contactName: resolveContactName(
+              activeRoom,
+              address,
+              typeof item.contactName === 'string' ? item.contactName : undefined
+            ),
+            body,
+            direction,
+            status: direction === 'outgoing' ? 'sent' : 'received',
+            timestamp: parsedTime,
+            read: typeof item.read === 'boolean' ? item.read : true,
+            simSlot: parseSimSlot(item.simSlot),
+          });
+        }
+        activeRoom.messages.sort(
+          (a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()
+        );
+        if (activeRoom.messages.length > 500) {
+          activeRoom.messages = activeRoom.messages.slice(-500);
+        }
+        activeRoom.androidDevice.lastSeenAt = new Date().toISOString();
+        schedulePersist();
+        broadcast(code, 'sms:bulk_synced', {
+          messages: activeRoom.messages,
+          hasMore: Boolean(payload.hasMore),
+        });
+        broadcast(code, 'room:sync', {room: activeRoom, presence: computePresence(code)});
+      } else if (event === 'sync:request') {
+        const scope =
+          payload.scope === 'contacts' || payload.scope === 'messages' ? payload.scope : 'all';
+        const limit =
+          typeof payload.limit === 'number' && Number.isFinite(payload.limit)
+            ? Math.max(20, Math.min(400, Math.round(payload.limit)))
+            : 80;
+        sendToRole(code, 'android', 'sync:pull', {scope, limit});
+      } else if (event === 'ussd:result') {
+        const ussdCode = normalizeDialTarget(String(payload.code || ''));
+        const simSlot: SimSlot = parseSimSlot(payload.simSlot) || 1;
+        const message = String(payload.message || '').trim();
+        if (message) {
+          broadcast(code, 'ussd:result', {
+            id: typeof payload.id === 'string' && payload.id ? payload.id : crypto.randomUUID(),
+            code: ussdCode,
+            simSlot,
+            message,
+            success: Boolean(payload.success),
+            timestamp: new Date().toISOString(),
+          });
+        }
       } else if (event === 'command:ack') {
         const cmdId = String(payload.commandId || '');
         const cmd = activeRoom.commands.find((c) => c.id === cmdId);

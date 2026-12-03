@@ -6,9 +6,12 @@ import type {
   DeviceRole,
   PendingCommand,
   RoomPresence,
+  SimSlot,
   SmsMessage,
+  UssdResultPayload,
   WebRtcSignalPayload,
 } from '../types/bridge';
+import {isUssdCode} from '../utils/formatters';
 
 const STORAGE_CODE_KEY = 'hamseda_room_code';
 const STORAGE_ROLE_KEY = 'hamseda_device_role';
@@ -117,6 +120,13 @@ export function useBridgeSocket() {
   const [audioConnected, setAudioConnected] = useState(false);
   const [micError, setMicError] = useState<string | null>(null);
 
+  // USSD & Android Sync state
+  const [lastUssdResult, setLastUssdResult] = useState<UssdResultPayload | null>(null);
+  const [syncingContacts, setSyncingContacts] = useState(false);
+  const [syncingMessages, setSyncingMessages] = useState(false);
+  const [hasMoreAndroidMessages, setHasMoreAndroidMessages] = useState(true);
+  const [smsSyncLimit, setSmsSyncLimit] = useState(80);
+
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reconnectAttemptRef = useRef(0);
@@ -126,6 +136,7 @@ export function useBridgeSocket() {
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
   const ringIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
+  const syncTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const stopRingtone = useCallback(() => {
     if (ringIntervalRef.current) {
@@ -541,7 +552,15 @@ export function useBridgeSocket() {
           );
         } else if (event === 'contacts:sync') {
           const contacts = payload as BridgeContact[];
+          setSyncingContacts(false);
           setRoom((prev) => (prev ? {...prev, contacts} : prev));
+        } else if (event === 'sms:bulk_synced') {
+          const data = payload as {messages: SmsMessage[]; hasMore?: boolean};
+          setSyncingMessages(false);
+          setHasMoreAndroidMessages(Boolean(data.hasMore));
+          setRoom((prev) => (prev ? {...prev, messages: data.messages} : prev));
+        } else if (event === 'ussd:result') {
+          setLastUssdResult(payload as UssdResultPayload);
         } else if (event === 'webrtc:signal') {
           void handleWebRtcSignal(payload as WebRtcSignalPayload);
         }
@@ -618,9 +637,9 @@ export function useBridgeSocket() {
 
   // Actions
   const sendSms = useCallback(
-    (to: string, body: string, contactName?: string) => {
+    (to: string, body: string, contactName?: string, simSlot?: SimSlot) => {
       const id = crypto.randomUUID();
-      sendEvent('sms:send', {id, to, body, contactName});
+      sendEvent('sms:send', {id, to, body, contactName, simSlot});
     },
     [sendEvent]
   );
@@ -648,10 +667,12 @@ export function useBridgeSocket() {
   );
 
   const dialCall = useCallback(
-    async (to: string, contactName?: string) => {
+    async (to: string, contactName?: string, simSlot: SimSlot = 1) => {
       const callId = crypto.randomUUID();
-      sendEvent('call:dial', {id: callId, to, contactName});
-      await startWebRtcOffer(callId);
+      sendEvent('call:dial', {id: callId, to, contactName, simSlot});
+      if (!isUssdCode(to)) {
+        await startWebRtcOffer(callId);
+      }
       return callId;
     },
     [sendEvent, startWebRtcOffer]
@@ -715,6 +736,33 @@ export function useBridgeSocket() {
     [sendEvent]
   );
 
+  const requestSyncContacts = useCallback(() => {
+    setSyncingContacts(true);
+    sendEvent('sync:request', {scope: 'contacts'});
+    if (syncTimeoutRef.current) clearTimeout(syncTimeoutRef.current);
+    syncTimeoutRef.current = setTimeout(() => {
+      setSyncingContacts(false);
+    }, 10000);
+  }, [sendEvent]);
+
+  const requestSyncMessages = useCallback(
+    (loadMore = false) => {
+      const nextLimit = loadMore ? Math.min(400, smsSyncLimit + 80) : smsSyncLimit;
+      if (loadMore) setSmsSyncLimit(nextLimit);
+      setSyncingMessages(true);
+      sendEvent('sync:request', {scope: 'messages', limit: nextLimit});
+      if (syncTimeoutRef.current) clearTimeout(syncTimeoutRef.current);
+      syncTimeoutRef.current = setTimeout(() => {
+        setSyncingMessages(false);
+      }, 10000);
+    },
+    [sendEvent, smsSyncLimit]
+  );
+
+  const clearUssdResult = useCallback(() => {
+    setLastUssdResult(null);
+  }, []);
+
   return {
     relayBaseUrl,
     setRelayBaseUrl,
@@ -729,6 +777,10 @@ export function useBridgeSocket() {
     micMuted,
     audioConnected,
     micError,
+    lastUssdResult,
+    syncingContacts,
+    syncingMessages,
+    hasMoreAndroidMessages,
     switchRole,
     setDeviceName,
     joinRoomCode,
@@ -745,6 +797,9 @@ export function useBridgeSocket() {
     upsertContact,
     deleteContact,
     sendTelemetry,
+    requestSyncContacts,
+    requestSyncMessages,
+    clearUssdResult,
     toggleMicMute,
   };
 }

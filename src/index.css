@@ -7,13 +7,23 @@
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
   }
 
-  html {
+  html,
+  body {
     font-family: var(--font-sans);
     scroll-behavior: smooth;
+    touch-action: pan-x pan-y;
+    -webkit-text-size-adjust: 100%;
+    overscroll-behavior-y: contain;
   }
 
   body {
     font-feature-settings: "tnum" on, "lnum" on;
+  }
+
+  input,
+  textarea,
+  select {
+    touch-action: manipulation;
   }
 }
 

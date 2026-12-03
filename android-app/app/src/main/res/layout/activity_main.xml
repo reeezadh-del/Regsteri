@@ -109,6 +109,16 @@
                 android:text="شروع انتقال به آیفون"
                 android:textColor="#FFFFFF"
                 android:textSize="14sp" />
+
+            <Button
+                android:id="@+id/btn_sync_now"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="8dp"
+                android:backgroundTint="#E5E5EA"
+                android:text="همگام‌سازی مخاطبین و پیامک‌ها"
+                android:textColor="@color/text_primary"
+                android:textSize="13sp" />
         </LinearLayout>
 
         <LinearLayout

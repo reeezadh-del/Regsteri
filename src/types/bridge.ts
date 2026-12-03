@@ -1,5 +1,14 @@
 export type DeviceRole = 'iphone' | 'android';
 
+export type SimSlot = 1 | 2;
+
+export interface SimCardInfo {
+  slot: SimSlot;
+  displayName: string;
+  carrierName: string;
+  number?: string;
+}
+
 export type SmsDirection = 'incoming' | 'outgoing';
 export type SmsDeliveryStatus = 'received' | 'queued' | 'sent' | 'failed';
 
@@ -12,6 +21,7 @@ export interface SmsMessage {
   status: SmsDeliveryStatus;
   timestamp: string;
   read: boolean;
+  simSlot?: SimSlot;
 }
 
 export type CallDirection = 'incoming' | 'outgoing' | 'missed';
@@ -27,6 +37,7 @@ export interface CallRecord {
   answeredAt?: string;
   endedAt?: string;
   durationSec: number;
+  simSlot?: SimSlot;
 }
 
 export interface BridgeContact {
@@ -34,9 +45,16 @@ export interface BridgeContact {
   name: string;
   number: string;
   notes?: string;
+  source?: 'android' | 'manual';
 }
 
-export type CommandType = 'send_sms' | 'dial_call' | 'answer_call' | 'end_call';
+export type CommandType =
+  | 'send_sms'
+  | 'dial_call'
+  | 'answer_call'
+  | 'end_call'
+  | 'sync_contacts'
+  | 'sync_messages';
 export type CommandStatus = 'pending' | 'acked' | 'failed';
 
 export interface PendingCommand {
@@ -47,9 +65,21 @@ export interface PendingCommand {
     callId?: string;
     to?: string;
     body?: string;
+    simSlot?: SimSlot;
+    limit?: number;
+    offset?: number;
   };
   status: CommandStatus;
   createdAt: string;
+}
+
+export interface UssdResultPayload {
+  id: string;
+  code: string;
+  simSlot: SimSlot;
+  message: string;
+  success: boolean;
+  timestamp: string;
 }
 
 export interface DeviceTelemetry {
@@ -57,6 +87,7 @@ export interface DeviceTelemetry {
   battery?: number;
   simOperator?: string;
   signalStrength?: number;
+  simCards?: SimCardInfo[];
   connected: boolean;
   lastSeenAt?: string;
 }

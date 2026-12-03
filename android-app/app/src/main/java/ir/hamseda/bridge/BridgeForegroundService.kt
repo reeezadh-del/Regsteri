@@ -1,6 +1,7 @@
 package ir.hamseda.bridge
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -16,8 +17,13 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.provider.ContactsContract
+import android.provider.Telephony
+import android.telecom.PhoneAccountHandle
 import android.telecom.TelecomManager
 import android.telephony.SmsManager
+import android.telephony.SubscriptionInfo
+import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
@@ -28,9 +34,16 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import java.util.UUID
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 class BridgeForegroundService : Service() {
@@ -44,6 +57,7 @@ class BridgeForegroundService : Service() {
         .build()
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val syncExecutor = Executors.newSingleThreadExecutor()
     private var webSocket: WebSocket? = null
     private var isConnected = false
     private var shouldRun = true
@@ -58,6 +72,22 @@ class BridgeForegroundService : Service() {
         private var instance: BridgeForegroundService? = null
 
         fun isSocketConnected(): Boolean = instance?.isConnected == true
+
+        fun requestSync(context: Context, limit: Int = 80) {
+            val svc = instance
+            val ws = svc?.webSocket
+            if (svc != null && svc.isConnected && ws != null) {
+                svc.syncContactsToServer(ws)
+                svc.syncMessagesToServer(ws, limit)
+            } else {
+                val intent = Intent(context, BridgeForegroundService::class.java)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            }
+        }
 
         fun sendEvent(context: Context, event: String, payload: JSONObject) {
             val svc = instance
@@ -101,6 +131,7 @@ class BridgeForegroundService : Service() {
     override fun onDestroy() {
         shouldRun = false
         mainHandler.removeCallbacksAndMessages(null)
+        syncExecutor.shutdownNow()
         webSocket?.close(1000, "Stopped")
         webSocket = null
         isConnected = false
@@ -184,6 +215,8 @@ class BridgeForegroundService : Service() {
                 updateNotification("متصل به آیفون · کد $code")
                 emitStatus(true, "اتصال زنده برقرار شد (کد $code)")
                 sendTelemetry(ws)
+                syncContactsToServer(ws)
+                syncMessagesToServer(ws, 80)
             }
 
             override fun onMessage(ws: WebSocket, text: String) {
@@ -223,6 +256,70 @@ class BridgeForegroundService : Service() {
         }, delay)
     }
 
+    @SuppressLint("MissingPermission")
+    private fun getActiveSimInfos(): List<SubscriptionInfo> {
+        if (ActivityCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) {
+            return emptyList()
+        }
+        return try {
+            val subManager = getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as? SubscriptionManager
+            subManager?.activeSubscriptionInfoList ?: emptyList()
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun getSubscriptionIdForSlot(simSlot: Int): Int? {
+        val subs = getActiveSimInfos()
+        if (subs.isEmpty()) return null
+        val targetIndex = (simSlot - 1).coerceIn(0, 1)
+        val exact = subs.firstOrNull { it.simSlotIndex == targetIndex }
+        return exact?.subscriptionId ?: subs.firstOrNull()?.subscriptionId
+    }
+
+    private fun getSlotForSubscriptionId(subId: Int): Int? {
+        if (subId <= 0) return null
+        val subs = getActiveSimInfos()
+        val match = subs.firstOrNull { it.subscriptionId == subId } ?: return null
+        return (match.simSlotIndex + 1).coerceIn(1, 2)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun getPhoneAccountHandleForSlot(simSlot: Int): PhoneAccountHandle? {
+        if (ActivityCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) {
+            return null
+        }
+        return try {
+            val telecom = getSystemService(Context.TELECOM_SERVICE) as? TelecomManager ?: return null
+            val handles = telecom.callCapablePhoneAccounts
+            if (handles.isEmpty()) return null
+
+            val targetSubId = getSubscriptionIdForSlot(simSlot)
+            val tm = getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+
+            if (targetSubId != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && tm != null) {
+                    val byApi = handles.firstOrNull { handle ->
+                        try {
+                            tm.getSubscriptionId(handle) == targetSubId
+                        } catch (_: Exception) {
+                            false
+                        }
+                    }
+                    if (byApi != null) return byApi
+                }
+                val byId = handles.firstOrNull { handle ->
+                    handle.id == targetSubId.toString() || handle.id.contains(targetSubId.toString())
+                }
+                if (byId != null) return byId
+            }
+
+            handles.getOrNull((simSlot - 1).coerceAtLeast(0)) ?: handles.firstOrNull()
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private fun sendTelemetry(ws: WebSocket) {
         try {
             val bm = getSystemService(Context.BATTERY_SERVICE) as BatteryManager
@@ -230,10 +327,24 @@ class BridgeForegroundService : Service() {
             val tm = getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
             val operator = tm.networkOperatorName ?: ""
 
+            val simCardsArray = JSONArray()
+            val subs = getActiveSimInfos().sortedBy { it.simSlotIndex }
+            for (info in subs) {
+                val slot = (info.simSlotIndex + 1).coerceIn(1, 2)
+                val displayName = info.displayName?.toString()?.trim().orEmpty().ifEmpty { "سیم‌کارت $slot" }
+                val carrierName = info.carrierName?.toString()?.trim().orEmpty().ifEmpty { displayName }
+                simCardsArray.put(JSONObject().apply {
+                    put("slot", slot)
+                    put("displayName", displayName)
+                    put("carrierName", carrierName)
+                })
+            }
+
             val payload = JSONObject().apply {
                 put("name", BridgeConfig.getDeviceName(this@BridgeForegroundService))
                 if (battery in 0..100) put("battery", battery)
                 if (operator.isNotEmpty()) put("simOperator", operator)
+                if (simCardsArray.length() > 0) put("simCards", simCardsArray)
             }
             ws.send(JSONObject().apply {
                 put("event", "device:telemetry")
@@ -243,10 +354,165 @@ class BridgeForegroundService : Service() {
         }
     }
 
+    private fun syncContactsToServer(ws: WebSocket) {
+        if (ActivityCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+            return
+        }
+        syncExecutor.execute {
+            try {
+                val contactMap = LinkedHashMap<String, String>()
+                contentResolver.query(
+                    ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                    arrayOf(
+                        ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                        ContactsContract.CommonDataKinds.Phone.NUMBER
+                    ),
+                    null,
+                    null,
+                    "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC"
+                )?.use { cursor ->
+                    val nameIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+                    val numIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+                    while (cursor.moveToNext() && contactMap.size < 500) {
+                        val name = if (nameIdx >= 0) cursor.getString(nameIdx)?.trim() else null
+                        val rawNum = if (numIdx >= 0) cursor.getString(numIdx)?.trim() else null
+                        if (name.isNullOrEmpty() || rawNum.isNullOrEmpty()) continue
+                        val cleanNum = rawNum.replace(Regex("[^\\d+]"), "")
+                        if (cleanNum.isEmpty()) continue
+                        if (!contactMap.containsKey(cleanNum)) {
+                            contactMap[cleanNum] = name
+                        }
+                    }
+                }
+
+                val arr = JSONArray()
+                for ((number, name) in contactMap) {
+                    arr.put(JSONObject().apply {
+                        put("id", "android-contact-$number")
+                        put("name", name)
+                        put("number", number)
+                    })
+                }
+
+                val frame = JSONObject().apply {
+                    put("event", "contacts:bulk_sync")
+                    put("payload", JSONObject().apply {
+                        put("contacts", arr)
+                    })
+                }
+                ws.send(frame.toString())
+                emitStatus(true, "همگام‌سازی ${arr.length()} مخاطب انجام شد")
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun syncMessagesToServer(ws: WebSocket, limit: Int) {
+        if (ActivityCompat.checkSelfPermission(this, Manifest.permission.READ_SMS) != PackageManager.PERMISSION_GRANTED) {
+            return
+        }
+        syncExecutor.execute {
+            try {
+                val isoFmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
+                    timeZone = TimeZone.getTimeZone("UTC")
+                }
+                val arr = JSONArray()
+                var hasMore = false
+
+                contentResolver.query(
+                    Telephony.Sms.CONTENT_URI,
+                    arrayOf(
+                        Telephony.Sms._ID,
+                        Telephony.Sms.ADDRESS,
+                        Telephony.Sms.BODY,
+                        Telephony.Sms.DATE,
+                        Telephony.Sms.TYPE,
+                        Telephony.Sms.READ,
+                        Telephony.Sms.SUBSCRIPTION_ID
+                    ),
+                    null,
+                    null,
+                    "${Telephony.Sms.DATE} DESC"
+                )?.use { cursor ->
+                    val idIdx = cursor.getColumnIndex(Telephony.Sms._ID)
+                    val addrIdx = cursor.getColumnIndex(Telephony.Sms.ADDRESS)
+                    val bodyIdx = cursor.getColumnIndex(Telephony.Sms.BODY)
+                    val dateIdx = cursor.getColumnIndex(Telephony.Sms.DATE)
+                    val typeIdx = cursor.getColumnIndex(Telephony.Sms.TYPE)
+                    val readIdx = cursor.getColumnIndex(Telephony.Sms.READ)
+                    val subIdx = cursor.getColumnIndex(Telephony.Sms.SUBSCRIPTION_ID)
+
+                    var count = 0
+                    while (cursor.moveToNext()) {
+                        if (count >= limit) {
+                            hasMore = true
+                            break
+                        }
+                        val rowId = if (idIdx >= 0) cursor.getLong(idIdx) else count.toLong()
+                        val address = if (addrIdx >= 0) cursor.getString(addrIdx)?.trim() else null
+                        val body = if (bodyIdx >= 0) cursor.getString(bodyIdx)?.trim() else null
+                        if (address.isNullOrEmpty() || body.isNullOrEmpty()) continue
+
+                        val dateMs = if (dateIdx >= 0) cursor.getLong(dateIdx) else System.currentTimeMillis()
+                        val type = if (typeIdx >= 0) cursor.getInt(typeIdx) else Telephony.Sms.MESSAGE_TYPE_INBOX
+                        val isRead = if (readIdx >= 0) cursor.getInt(readIdx) == 1 else true
+                        val subId = if (subIdx >= 0) cursor.getInt(subIdx) else -1
+                        val simSlot = getSlotForSubscriptionId(subId)
+
+                        val direction = if (
+                            type == Telephony.Sms.MESSAGE_TYPE_SENT ||
+                            type == Telephony.Sms.MESSAGE_TYPE_OUTBOX ||
+                            type == Telephony.Sms.MESSAGE_TYPE_QUEUED
+                        ) "outgoing" else "incoming"
+
+                        val contactName = BridgeConfig.lookupContactName(this, address)
+
+                        arr.put(JSONObject().apply {
+                            put("id", "android-sms-$rowId")
+                            put("threadNumber", address)
+                            put("body", body)
+                            put("direction", direction)
+                            put("timestamp", isoFmt.format(Date(dateMs)))
+                            put("read", isRead)
+                            if (!contactName.isNullOrBlank()) put("contactName", contactName)
+                            if (simSlot != null) put("simSlot", simSlot)
+                        })
+                        count += 1
+                    }
+                }
+
+                val frame = JSONObject().apply {
+                    put("event", "sms:bulk_sync")
+                    put("payload", JSONObject().apply {
+                        put("messages", arr)
+                        put("hasMore", hasMore)
+                    })
+                }
+                ws.send(frame.toString())
+                emitStatus(true, "بارگذاری ${arr.length()} پیامک انجام شد")
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     private fun handleIncomingFrame(ws: WebSocket, text: String) {
         try {
             val root = JSONObject(text)
             val event = root.optString("event")
+
+            if (event == "sync:pull") {
+                val payload = root.optJSONObject("payload") ?: JSONObject()
+                val scope = payload.optString("scope", "all")
+                val limit = payload.optInt("limit", 80).coerceIn(20, 400)
+                if (scope == "contacts" || scope == "all") {
+                    syncContactsToServer(ws)
+                }
+                if (scope == "messages" || scope == "all") {
+                    syncMessagesToServer(ws, limit)
+                }
+                return
+            }
+
             if (event == "call:state") {
                 val call = root.optJSONObject("payload") ?: return
                 val status = call.optString("status")
@@ -263,20 +529,21 @@ class BridgeForegroundService : Service() {
             val cmdId = cmd.optString("id")
             val type = cmd.optString("type")
             val payload = cmd.optJSONObject("payload") ?: JSONObject()
+            val simSlot = payload.optInt("simSlot", 1).coerceIn(1, 2)
 
             when (type) {
                 "send_sms" -> {
                     val to = payload.optString("to")
                     val body = payload.optString("body")
-                    val ok = dispatchCarrierSms(to, body)
+                    val ok = dispatchCarrierSms(to, body, simSlot)
                     ackCommand(ws, cmdId, if (ok) "acked" else "failed")
-                    emitStatus(true, if (ok) "پیامک به $to ارسال شد" else "خطا در ارسال پیامک به $to")
+                    emitStatus(true, if (ok) "پیامک به $to (سیم $simSlot) ارسال شد" else "خطا در ارسال پیامک به $to")
                 }
                 "dial_call" -> {
                     val to = payload.optString("to")
-                    val ok = dispatchCarrierCall(to)
+                    val ok = dispatchCarrierCall(to, simSlot, ws)
                     ackCommand(ws, cmdId, if (ok) "acked" else "failed")
-                    emitStatus(true, if (ok) "شماره‌گیری $to انجام شد" else "دسترسی تماس داده نشده است")
+                    emitStatus(true, if (ok) "شماره‌گیری $to روی سیم $simSlot انجام شد" else "دسترسی تماس داده نشده است")
                 }
                 "end_call" -> {
                     endCarrierCall()
@@ -288,17 +555,27 @@ class BridgeForegroundService : Service() {
         }
     }
 
-    private fun dispatchCarrierSms(to: String, body: String): Boolean {
+    private fun dispatchCarrierSms(to: String, body: String, simSlot: Int): Boolean {
         if (to.isBlank() || body.isBlank()) return false
         if (ActivityCompat.checkSelfPermission(this, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
             return false
         }
         return try {
-            val smsManager = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                getSystemService(SmsManager::class.java)
+            val subId = getSubscriptionIdForSlot(simSlot)
+            val smsManager = if (subId != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    getSystemService(SmsManager::class.java).createForSubscriptionId(subId)
+                } else {
+                    @Suppress("DEPRECATION")
+                    SmsManager.getSmsManagerForSubscriptionId(subId)
+                }
             } else {
-                @Suppress("DEPRECATION")
-                SmsManager.getDefault()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    getSystemService(SmsManager::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    SmsManager.getDefault()
+                }
             }
             val parts = smsManager.divideMessage(body)
             if (parts.size > 1) {
@@ -312,19 +589,83 @@ class BridgeForegroundService : Service() {
         }
     }
 
-    private fun dispatchCarrierCall(to: String): Boolean {
+    @SuppressLint("MissingPermission")
+    private fun dispatchCarrierCall(to: String, simSlot: Int, ws: WebSocket): Boolean {
         if (to.isBlank()) return false
         if (ActivityCompat.checkSelfPermission(this, Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
             return false
         }
+        val isUssd = to.contains("*") || to.contains("#")
+        if (isUssd && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                val baseTm = getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
+                val subId = getSubscriptionIdForSlot(simSlot)
+                val subTm = if (subId != null) baseTm.createForSubscriptionId(subId) else baseTm
+
+                subTm.sendUssdRequest(to, object : TelephonyManager.UssdResponseCallback() {
+                    override fun onReceiveUssdResponse(
+                        telephonyManager: TelephonyManager,
+                        request: String,
+                        response: CharSequence
+                    ) {
+                        val resStr = response.toString()
+                        sendUssdResult(ws, to, simSlot, resStr, true)
+                        emitStatus(true, "پاسخ USSD ($to): $resStr")
+                    }
+
+                    override fun onReceiveUssdResponseFailed(
+                        telephonyManager: TelephonyManager,
+                        request: String,
+                        failureCode: Int
+                    ) {
+                        // Fallback to native ACTION_CALL (supports MMI codes like *#06# and some dual-SIM ROMs)
+                        val launched = launchActionCallIntent(to, simSlot)
+                        val msg = if (launched) {
+                            "کد دستوری روی سیم $simSlot در گوشی اندروید اجرا شد (پاسخ متنی اپراتور در برخی دستگاه‌ها روی صفحه اندروید نمایش داده می‌شود)."
+                        } else {
+                            "اجرای کد دستوری ناموفق بود (کد خطا: $failureCode)"
+                        }
+                        sendUssdResult(ws, to, simSlot, msg, launched)
+                    }
+                }, mainHandler)
+                return true
+            } catch (_: Exception) {
+                return launchActionCallIntent(to, simSlot)
+            }
+        }
+        return launchActionCallIntent(to, simSlot)
+    }
+
+    private fun launchActionCallIntent(to: String, simSlot: Int): Boolean {
         return try {
-            val callIntent = Intent(Intent.ACTION_CALL, Uri.parse("tel:$to")).apply {
+            val telUri = Uri.fromParts("tel", to, null)
+            val callIntent = Intent(Intent.ACTION_CALL, telUri).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                getPhoneAccountHandleForSlot(simSlot)?.let { handle ->
+                    putExtra(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, handle)
+                }
             }
             startActivity(callIntent)
             true
         } catch (_: Exception) {
             false
+        }
+    }
+
+    private fun sendUssdResult(ws: WebSocket, code: String, simSlot: Int, message: String, success: Boolean) {
+        try {
+            val frame = JSONObject().apply {
+                put("event", "ussd:result")
+                put("payload", JSONObject().apply {
+                    put("id", UUID.randomUUID().toString())
+                    put("code", code)
+                    put("simSlot", simSlot)
+                    put("message", message)
+                    put("success", success)
+                })
+            }
+            ws.send(frame.toString())
+        } catch (_: Exception) {
         }
     }
 
