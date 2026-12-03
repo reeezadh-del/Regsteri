@@ -456,6 +456,24 @@ async function startServer(): Promise<void> {
 
   const server = http.createServer(app);
   const wss = new WebSocketServer({noServer: true});
+  const aliveSockets = new WeakMap<WebSocket, boolean>();
+
+  const heartbeatInterval = setInterval(() => {
+    for (const client of wss.clients) {
+      if (aliveSockets.get(client) === false) {
+        client.terminate();
+        continue;
+      }
+      aliveSockets.set(client, false);
+      if (client.readyState === WebSocket.OPEN) {
+        client.ping();
+      }
+    }
+  }, 25000);
+
+  wss.on('close', () => {
+    clearInterval(heartbeatInterval);
+  });
 
   server.on('upgrade', (req, socket, head) => {
     const reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
@@ -463,10 +481,16 @@ async function startServer(): Promise<void> {
       wss.handleUpgrade(req, socket, head, (ws) => {
         wss.emit('connection', ws, req);
       });
+    } else if (IS_PROD) {
+      socket.destroy();
     }
   });
 
   wss.on('connection', (ws, req) => {
+    aliveSockets.set(ws, true);
+    ws.on('pong', () => {
+      aliveSockets.set(ws, true);
+    });
     const reqUrl = new URL(req.url || '/ws', `http://${req.headers.host || 'localhost'}`);
     const code = (reqUrl.searchParams.get('code') || '').trim();
     const roleParam = reqUrl.searchParams.get('role');
@@ -816,7 +840,11 @@ async function startServer(): Promise<void> {
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
     app.use(express.static(distDir));
-    app.get('/{*splat}', (_req, res) => {
+    app.get('*', (req, res, next) => {
+      if (req.path.startsWith('/api/')) {
+        next();
+        return;
+      }
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
