@@ -455,7 +455,16 @@ async function startServer(): Promise<void> {
   });
 
   const server = http.createServer(app);
-  const wss = new WebSocketServer({server, path: '/ws'});
+  const wss = new WebSocketServer({noServer: true});
+
+  server.on('upgrade', (req, socket, head) => {
+    const reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+    if (reqUrl.pathname === '/ws') {
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        wss.emit('connection', ws, req);
+      });
+    }
+  });
 
   wss.on('connection', (ws, req) => {
     const reqUrl = new URL(req.url || '/ws', `http://${req.headers.host || 'localhost'}`);
@@ -796,7 +805,11 @@ async function startServer(): Promise<void> {
 
   if (!IS_PROD) {
     const vite = await createViteServer({
-      server: {middlewareMode: true},
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        ws: false,
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);

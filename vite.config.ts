@@ -102,6 +102,34 @@ export default defineConfig(() => {
           }
         },
       },
+      {
+        name: 'disable-hmr-client-ws',
+        apply: 'serve',
+        enforce: 'post',
+        transform(code: string, id: string) {
+          const cleanId = id.split('?')[0].replace(/\\/g, '/');
+          if (!cleanId.endsWith('/vite/dist/client/client.mjs')) {
+            return null;
+          }
+          const startMarker = 'const transport = normalizeModuleRunnerTransport((() => {';
+          const endMarker = 'let willUnload = false;';
+          const startIdx = code.indexOf(startMarker);
+          const endIdx = code.indexOf(endMarker, startIdx);
+          if (startIdx !== -1 && endIdx !== -1) {
+            const noopTransport =
+              'const transport = normalizeModuleRunnerTransport({\n' +
+              '  connect() {},\n' +
+              '  disconnect() {},\n' +
+              '  send() {},\n' +
+              '});\n';
+            return {
+              code: code.slice(0, startIdx) + noopTransport + code.slice(endIdx),
+              map: null,
+            };
+          }
+          return null;
+        },
+      },
     ],
     resolve: {
       alias: {
@@ -109,7 +137,8 @@ export default defineConfig(() => {
       },
     },
     server: {
-      hmr: process.env.DISABLE_HMR !== 'true',
+      // HMR is disabled in AI Studio so @vite/client does not attempt WebSocket connections to port 24678.
+      hmr: false,
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
     },
   };
