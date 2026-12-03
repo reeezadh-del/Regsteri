@@ -22,7 +22,7 @@
 ## اجرای سرور رله اختصاصی (Node.js / Docker)
 
 ```bash
-npm ci
+npm install
 npm run build
 NODE_ENV=production PORT=3000 npm start
 ```
