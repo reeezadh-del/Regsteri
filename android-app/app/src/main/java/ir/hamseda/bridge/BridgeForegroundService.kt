@@ -156,18 +156,18 @@ class BridgeForegroundService : Service() {
         }
 
         val relay = if (hotspotMode) {
-            if (localHotspotServer == null) {
-                localHotspotServer = LocalHotspotServer(applicationContext)
+            val server = localHotspotServer ?: LocalHotspotServer(applicationContext).also {
+                localHotspotServer = it
             }
-            val started = localHotspotServer?.start() == true
+            val started = server.start()
             if (!started) {
-                emitStatus(false, "خطا در راه‌اندازی سرور آفلاین نقطه اتصال روی پورت ${LocalHotspotServer.DEFAULT_PORT}")
+                emitStatus(false, "خطا در راه‌اندازی سرور آفلاین وای‌فای/هات‌اسپات روی پورت ${LocalHotspotServer.DEFAULT_PORT}")
                 scheduleReconnect(5000L)
                 return
             }
-            val ips = LocalHotspotServer.getLocalIpAddresses()
-            val primaryIp = ips.firstOrNull() ?: "192.168.43.1"
-            emitStatus(false, "سرور نقطه اتصال فعال است: http://$primaryIp:${LocalHotspotServer.DEFAULT_PORT}")
+            val endpoints = LocalHotspotServer.getOfflineEndpoints()
+            val primaryIp = endpoints.firstOrNull()?.ip ?: "192.168.43.1"
+            emitStatus(false, "سرور آفلاین فعال است: http://$primaryIp:${LocalHotspotServer.DEFAULT_PORT}")
             "http://127.0.0.1:${LocalHotspotServer.DEFAULT_PORT}"
         } else {
             localHotspotServer?.stop()

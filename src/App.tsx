@@ -584,7 +584,7 @@ export default function App() {
         onToggleMute={toggleMicMute}
       />
 
-      <OfflineIndicator />
+      <OfflineIndicator wsConnected={wsConnected} />
     </div>
   );
 }

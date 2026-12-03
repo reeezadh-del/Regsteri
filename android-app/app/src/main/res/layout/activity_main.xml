@@ -25,7 +25,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:text="تماس‌ها و پیامک‌های این گوشی از طریق اینترنت یا به صورت کاملاً آفلاین با نقطه اتصال (Hotspot) به آیفون منتقل می‌شوند."
+            android:text="تماس‌ها و پیامک‌های این گوشی از طریق وای‌فای و نقطه اتصال (Hotspot) به‌صورت کاملاً آفلاین یا سرور اینترنتی به آیفون منتقل می‌شوند."
             android:textColor="@color/text_secondary"
             android:textSize="13sp" />
 
@@ -56,20 +56,20 @@
                     android:layout_height="44dp"
                     android:layout_marginEnd="6dp"
                     android:layout_weight="1"
-                    android:backgroundTint="#E5E5EA"
-                    android:text="نقطه اتصال (آفلاین)"
-                    android:textColor="@color/text_primary"
-                    android:textSize="12sp" />
+                    android:backgroundTint="#6D38FF"
+                    android:text="آفلاین (وای‌فای / هات‌اسپات)"
+                    android:textColor="#FFFFFF"
+                    android:textSize="11sp" />
 
                 <Button
                     android:id="@+id/btn_mode_online"
                     android:layout_width="0dp"
                     android:layout_height="44dp"
                     android:layout_weight="1"
-                    android:backgroundTint="@color/ios_blue"
+                    android:backgroundTint="#E5E5EA"
                     android:text="سرور اینترنتی"
-                    android:textColor="#FFFFFF"
-                    android:textSize="12sp" />
+                    android:textColor="@color/text_primary"
+                    android:textSize="11sp" />
             </LinearLayout>
 
             <TextView
@@ -112,7 +112,8 @@
                 android:id="@+id/group_online_relay"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="vertical">
+                android:orientation="vertical"
+                android:visibility="gone">
 
                 <TextView
                     android:layout_width="match_parent"
@@ -151,12 +152,12 @@
                 android:background="#F2F2F7"
                 android:orientation="vertical"
                 android:padding="14dp"
-                android:visibility="gone">
+                android:visibility="visible">
 
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="اتصال آفلاین با نقطه اتصال (بدون اینترنت)"
+                    android:text="اتصال کاملاً آفلاین (وای‌فای و هات‌اسپات)"
                     android:textColor="@color/text_primary"
                     android:textSize="13sp"
                     android:textStyle="bold" />
@@ -165,16 +166,26 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
-                    android:text="۱. هات‌اسپات اندروید یا آیفون را روشن کرده و دو گوشی را به هم وصل کنید.\n۲. دکمه «شروع انتقال به آیفون» را بزنید.\n۳. کد QR زیر را با دوربین آیفون اسکن کنید یا آدرس را در Safari باز کنید:"
+                    android:text="۱. هات‌اسپات گوشی را روشن کنید یا هر دو گوشی را به یک وای‌فای مشترک وصل کنید.\n۲. دکمه «شروع انتقال به آیفون» را بزنید.\n۳. کد QR زیر را با دوربین آیفون اسکن کنید یا لینک را در Safari باز کنید:"
                     android:textColor="@color/text_secondary"
                     android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/txt_hotspot_transport"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="در حال بررسی شبکه وای‌فای و هات‌اسپات..."
+                    android:textColor="@color/text_primary"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
 
                 <ImageView
                     android:id="@+id/img_hotspot_qr"
                     android:layout_width="170dp"
                     android:layout_height="170dp"
                     android:layout_gravity="center_horizontal"
-                    android:layout_marginTop="12dp"
+                    android:layout_marginTop="10dp"
                     android:background="#FFFFFF"
                     android:contentDescription="QR اتصال آفلاین آیفون"
                     android:padding="8dp" />
@@ -207,7 +218,7 @@
                         android:backgroundTint="#E5E5EA"
                         android:text="به‌روزرسانی IP"
                         android:textColor="@color/text_primary"
-                        android:textSize="12sp" />
+                        android:textSize="11sp" />
 
                     <Button
                         android:id="@+id/btn_copy_hotspot"
@@ -217,7 +228,36 @@
                         android:backgroundTint="@color/ios_blue"
                         android:text="کپی لینک آیفون"
                         android:textColor="#FFFFFF"
-                        android:textSize="12sp" />
+                        android:textSize="11sp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:orientation="horizontal">
+
+                    <Button
+                        android:id="@+id/btn_switch_endpoint"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_marginEnd="6dp"
+                        android:layout_weight="1"
+                        android:backgroundTint="#E5E5EA"
+                        android:text="تغییر مسیر (وای‌فای/هات‌اسپات)"
+                        android:textColor="@color/text_primary"
+                        android:textSize="11sp"
+                        android:visibility="gone" />
+
+                    <Button
+                        android:id="@+id/btn_open_connectivity_settings"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_weight="1"
+                        android:backgroundTint="#E5E5EA"
+                        android:text="تنظیمات وای‌فای و هات‌اسپات"
+                        android:textColor="@color/text_primary"
+                        android:textSize="11sp" />
                 </LinearLayout>
             </LinearLayout>
 

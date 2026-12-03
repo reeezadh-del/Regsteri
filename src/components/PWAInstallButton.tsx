@@ -80,15 +80,15 @@ export const PWAInstallButton: React.FC = () => {
   return null;
 };
 
-export const OfflineIndicator: React.FC = () => {
+export const OfflineIndicator: React.FC<{wsConnected?: boolean}> = ({wsConnected = false}) => {
   const isOnline = useOnlineStatus();
 
-  if (isOnline) return null;
+  if (isOnline || wsConnected) return null;
 
   return (
     <div className="fixed bottom-20 md:bottom-4 right-4 z-50 flex items-center gap-2 rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-medium text-white shadow-lg">
       <WifiOff className="w-4 h-4 shrink-0" />
-      <span>حالت آفلاین — دسترسی به اطلاعات ذخیره‌شده</span>
+      <span>حالت آفلاین — در حال انتظار برای اتصال محلی</span>
     </div>
   );
 };

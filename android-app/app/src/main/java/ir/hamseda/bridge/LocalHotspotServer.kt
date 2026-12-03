@@ -28,12 +28,19 @@ class LocalHotspotServer(
     private val context: Context,
     val port: Int = DEFAULT_PORT
 ) {
+    data class OfflineEndpoint(
+        val ip: String,
+        val kind: String,
+        val label: String,
+        val priority: Int
+    )
+
     companion object {
         const val DEFAULT_PORT = 8765
         private const val WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
-        fun getLocalIpAddresses(): List<String> {
-            val prioritized = mutableListOf<Pair<Int, String>>()
+        fun getOfflineEndpoints(): List<OfflineEndpoint> {
+            val found = linkedMapOf<String, OfflineEndpoint>()
             try {
                 val interfaces = NetworkInterface.getNetworkInterfaces() ?: return emptyList()
                 while (interfaces.hasMoreElements()) {
@@ -47,7 +54,10 @@ class LocalHotspotServer(
                         name.startsWith("tun") ||
                         name.startsWith("ppp") ||
                         name.startsWith("dummy") ||
-                        name.startsWith("v4-")
+                        name.startsWith("v4-") ||
+                        name.contains("bt-pan") ||
+                        name.contains("bnep") ||
+                        name.contains("bluetooth")
                     ) {
                         continue
                     }
@@ -57,21 +67,35 @@ class LocalHotspotServer(
                         if (addr is Inet4Address && !addr.isLoopbackAddress) {
                             val ip = addr.hostAddress ?: continue
                             if (ip.startsWith("192.168.") || ip.startsWith("172.") || ip.startsWith("10.")) {
-                                val score = when {
-                                    ip.startsWith("192.168.43.") || ip.startsWith("192.168.137.") -> 0
-                                    name.contains("ap") || name.contains("swlan") || name.contains("hotspot") -> 1
-                                    ip.startsWith("172.20.10.") -> 2 // iPhone Personal Hotspot subnet
-                                    name.contains("wlan") -> 3
-                                    else -> 4
+                                val endpoint = when {
+                                    ip.startsWith("192.168.43.") || ip.startsWith("192.168.137.") ->
+                                        OfflineEndpoint(ip, "hotspot", "هات‌اسپات وای‌فای", 0)
+                                    name.contains("ap") || name.contains("swlan") || name.contains("softap") || name.contains("hotspot") ->
+                                        OfflineEndpoint(ip, "hotspot", "هات‌اسپات وای‌فای", 1)
+                                    ip.startsWith("172.20.10.") ->
+                                        OfflineEndpoint(ip, "iphone_hotspot", "هات‌اسپات آیفون", 2)
+                                    name.contains("p2p") || ip.startsWith("192.168.49.") ->
+                                        OfflineEndpoint(ip, "p2p", "وای‌فای دایرکت", 3)
+                                    name.contains("wlan") ->
+                                        OfflineEndpoint(ip, "wifi", "شبکه وای‌فای", 4)
+                                    else ->
+                                        OfflineEndpoint(ip, "wifi", "وای‌فای / شبکه محلی", 5)
                                 }
-                                prioritized.add(score to ip)
+                                val existing = found[ip]
+                                if (existing == null || endpoint.priority < existing.priority) {
+                                    found[ip] = endpoint
+                                }
                             }
                         }
                     }
                 }
             } catch (_: Exception) {
             }
-            return prioritized.sortedBy { it.first }.map { it.second }.distinct()
+            return found.values.sortedBy { it.priority }
+        }
+
+        fun getLocalIpAddresses(): List<String> {
+            return getOfflineEndpoints().map { it.ip }
         }
     }
 
@@ -224,8 +248,10 @@ class LocalHotspotServer(
         val clients = roomClients[code] ?: emptyList()
         var androidOnline = false
         var iphoneOnline = false
+        var count = 0
         for (c in clients) {
             if (!c.socket.isClosed) {
+                count += 1
                 if (c.role == "android") androidOnline = true
                 if (c.role == "iphone") iphoneOnline = true
             }
@@ -233,7 +259,7 @@ class LocalHotspotServer(
         return JSONObject().apply {
             put("androidOnline", androidOnline)
             put("iphoneOnline", iphoneOnline)
-            put("clientCount", clients.size)
+            put("clientCount", count)
         }
     }
 

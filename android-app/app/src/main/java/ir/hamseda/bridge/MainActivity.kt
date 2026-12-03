@@ -13,6 +13,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.View
@@ -43,17 +44,21 @@ class MainActivity : AppCompatActivity() {
     private lateinit var modeOnlineButton: Button
     private lateinit var onlineRelayGroup: LinearLayout
     private lateinit var hotspotInfoCard: LinearLayout
+    private lateinit var hotspotTransportText: TextView
     private lateinit var hotspotQrImage: ImageView
     private lateinit var hotspotUrlText: TextView
     private lateinit var refreshHotspotButton: Button
     private lateinit var copyHotspotButton: Button
+    private lateinit var switchEndpointButton: Button
+    private lateinit var openConnectivitySettingsButton: Button
     private lateinit var toggleButton: Button
     private lateinit var testRelayButton: Button
     private lateinit var syncNowButton: Button
     private lateinit var statusText: TextView
     private lateinit var logText: TextView
 
-    private var hotspotMode = false
+    private var hotspotMode = true
+    private var selectedEndpointIndex = 0
 
     private val testClient = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
@@ -86,10 +91,13 @@ class MainActivity : AppCompatActivity() {
         modeOnlineButton = findViewById(R.id.btn_mode_online)
         onlineRelayGroup = findViewById(R.id.group_online_relay)
         hotspotInfoCard = findViewById(R.id.card_hotspot_info)
+        hotspotTransportText = findViewById(R.id.txt_hotspot_transport)
         hotspotQrImage = findViewById(R.id.img_hotspot_qr)
         hotspotUrlText = findViewById(R.id.txt_hotspot_url)
         refreshHotspotButton = findViewById(R.id.btn_refresh_hotspot)
         copyHotspotButton = findViewById(R.id.btn_copy_hotspot)
+        switchEndpointButton = findViewById(R.id.btn_switch_endpoint)
+        openConnectivitySettingsButton = findViewById(R.id.btn_open_connectivity_settings)
         toggleButton = findViewById(R.id.btn_toggle_bridge)
         testRelayButton = findViewById(R.id.btn_test_relay)
         syncNowButton = findViewById(R.id.btn_sync_now)
@@ -132,14 +140,26 @@ class MainActivity : AppCompatActivity() {
 
         refreshHotspotButton.setOnClickListener {
             updateHotspotPanel()
-            appendLog("آدرس نقطه اتصال به‌روزرسانی شد.")
+            appendLog("آدرس وای‌فای و هات‌اسپات به‌روزرسانی شد.")
+        }
+
+        switchEndpointButton.setOnClickListener {
+            val endpoints = LocalHotspotServer.getOfflineEndpoints()
+            if (endpoints.size > 1) {
+                selectedEndpointIndex = (selectedEndpointIndex + 1) % endpoints.size
+                updateHotspotPanel()
+            }
+        }
+
+        openConnectivitySettingsButton.setOnClickListener {
+            openWifiOrHotspotSettings()
         }
 
         copyHotspotButton.setOnClickListener {
             val url = buildHotspotPairingUrl()
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            clipboard.setPrimaryClip(ClipData.newPlainText("HamSeda Hotspot URL", url))
-            appendLog("لینک اتصال آیفون کپی شد: $url")
+            clipboard.setPrimaryClip(ClipData.newPlainText("HamSeda Offline URL", url))
+            appendLog("لینک اتصال آفلاین آیفون کپی شد: $url")
         }
 
         testRelayButton.setOnClickListener {
@@ -173,12 +193,12 @@ class MainActivity : AppCompatActivity() {
 
                 if (!hotspotMode) {
                     if (!relay.startsWith("http://", ignoreCase = true) && !relay.startsWith("https://", ignoreCase = true)) {
-                        statusText.text = "آدرس سرور رله را وارد کنید (یا حالت نقطه اتصال آفلاین را انتخاب کنید)."
+                        statusText.text = "آدرس سرور رله را وارد کنید (یا حالت آفلاین وای‌فای/هات‌اسپات را انتخاب کنید)."
                         return@setOnClickListener
                     }
                     if (BridgeConfig.isAiStudioProxyUrl(relay)) {
                         statusText.text = "آدرس پیش‌نمایش AI Studio (ais-pre / ais-dev) به‌دلیل قفل ورود گوگل روی اندروید کار نمی‌کند."
-                        appendLog("برای کار بدون سرور خارجی، «نقطه اتصال (آفلاین)» را انتخاب کنید یا آدرس Render/لوکال وارد کنید.")
+                        appendLog("برای کار بدون سرور خارجی، «آفلاین (وای‌فای / هات‌اسپات)» را انتخاب کنید.")
                         return@setOnClickListener
                     }
                 }
@@ -212,6 +232,22 @@ class MainActivity : AppCompatActivity() {
         super.onStop()
     }
 
+    private fun openWifiOrHotspotSettings() {
+        val candidates = listOf(
+            Intent("android.settings.TETHER_SETTINGS"),
+            Intent(Settings.ACTION_WIFI_SETTINGS),
+            Intent(Settings.ACTION_WIRELESS_SETTINGS),
+            Intent(Settings.ACTION_SETTINGS)
+        )
+        for (intent in candidates) {
+            try {
+                startActivity(intent)
+                return
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     private fun applyModeUi() {
         val activeBg = Color.parseColor("#6D38FF")
         val inactiveBg = Color.parseColor("#E5E5EA")
@@ -237,19 +273,40 @@ class MainActivity : AppCompatActivity() {
         refreshButtonState()
     }
 
+    private fun getActiveOfflineEndpoint(): LocalHotspotServer.OfflineEndpoint? {
+        val endpoints = LocalHotspotServer.getOfflineEndpoints()
+        if (endpoints.isEmpty()) return null
+        if (selectedEndpointIndex >= endpoints.size) {
+            selectedEndpointIndex = 0
+        }
+        return endpoints[selectedEndpointIndex]
+    }
+
     private fun buildHotspotPairingUrl(): String {
         val code = codeInput.text.toString().trim().takeIf { Regex("^\\d{6}$").matches(it) }
             ?: BridgeConfig.getRoomCode(this)
-        val ips = LocalHotspotServer.getLocalIpAddresses()
-        val ip = ips.firstOrNull() ?: "192.168.43.1"
+        val endpoint = getActiveOfflineEndpoint()
+        val ip = endpoint?.ip ?: "192.168.43.1"
         return "http://$ip:${LocalHotspotServer.DEFAULT_PORT}/?code=$code&role=iphone"
     }
 
     private fun updateHotspotPanel() {
-        val ips = LocalHotspotServer.getLocalIpAddresses()
+        val endpoints = LocalHotspotServer.getOfflineEndpoints()
+        val activeEndpoint = getActiveOfflineEndpoint()
         val url = buildHotspotPairingUrl()
-        hotspotUrlText.text = if (ips.isEmpty()) {
-            "$url\n(هات‌اسپات هنوز روشن نیست؛ پس از روشن کردن «به‌روزرسانی IP» را بزنید)"
+
+        switchEndpointButton.visibility = if (endpoints.size > 1) View.VISIBLE else View.GONE
+
+        hotspotTransportText.text = if (activeEndpoint != null) {
+            "مسیر فعال: ${activeEndpoint.label} (${activeEndpoint.ip})"
+        } else {
+            "هات‌اسپات یا شبکه وای‌فای محلی هنوز شناسایی نشد"
+        }
+
+        hotspotUrlText.text = if (endpoints.isEmpty()) {
+            "$url\n(پس از روشن کردن هات‌اسپات یا اتصال به وای‌فای، «به‌روزرسانی IP» را بزنید)"
+        } else if (endpoints.size > 1) {
+            "$url\n(مسیرهای شناسایی‌شده: ${endpoints.joinToString(" | ") { "${it.label}: ${it.ip}" }})"
         } else {
             url
         }
@@ -290,7 +347,7 @@ class MainActivity : AppCompatActivity() {
         }
         if (BridgeConfig.isAiStudioProxyUrl(relay)) {
             statusText.text = "آدرس AI Studio برای اپ موبایل قابل اتصال نیست"
-            appendLog("آدرس‌های ais-pre و ais-dev نیاز به کوکی مرورگر گوگل دارند. از سرور Render یا «نقطه اتصال (آفلاین)» استفاده کنید.")
+            appendLog("آدرس‌های ais-pre و ais-dev نیاز به کوکی مرورگر گوگل دارند. از «آفلاین (وای‌فای / هات‌اسپات)» استفاده کنید.")
             return
         }
 
@@ -378,9 +435,9 @@ class MainActivity : AppCompatActivity() {
         val connected = BridgeForegroundService.isSocketConnected()
         toggleButton.text = if (active) "توقف پل هم‌صدا" else "شروع انتقال به آیفون"
         statusText.text = when {
-            !active && hotspotMode -> "حالت آفلاین نقطه اتصال آماده است — روی شروع بزنید و کد QR را با آیفون اسکن کنید"
+            !active && hotspotMode -> "حالت آفلاین (وای‌فای و هات‌اسپات) آماده است — روی شروع بزنید و کد QR را با آیفون اسکن کنید"
             !active -> "آماده اتصال — کد ۶ رقمی آیفون و آدرس سرور رله را وارد کنید"
-            connected && hotspotMode -> "متصل در حالت آفلاین نقطه اتصال — آیفون می‌تواند متصل شود"
+            connected && hotspotMode -> "متصل در حالت آفلاین (وای‌فای / هات‌اسپات) — آیفون می‌تواند متصل شود"
             connected -> "متصل به آیفون — انتقال خودکار تماس و پیامک فعال است"
             else -> "در حال راه‌اندازی اتصال..."
         }
@@ -399,11 +456,14 @@ class MainActivity : AppCompatActivity() {
         val active = BridgeConfig.isActive(this)
         statusText.text = when {
             !active -> "متوقف شده"
-            connected && hotspotMode -> "متصل در حالت آفلاین نقطه اتصال"
+            connected && hotspotMode -> "متصل در حالت آفلاین (وای‌فای / هات‌اسپات)"
             connected -> "متصل به آیفون — پل فعال است"
             else -> "در حال برقراری اتصال..."
         }
         appendLog(log)
+        if (hotspotMode) {
+            updateHotspotPanel()
+        }
         refreshButtonState()
     }
 }

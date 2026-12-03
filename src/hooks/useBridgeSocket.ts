@@ -27,6 +27,21 @@ function isAiStudioProxyUrl(url: string): boolean {
   return (lower.includes('ais-pre-') || lower.includes('ais-dev-')) && lower.includes('.run.app');
 }
 
+function isPrivateLocalRelay(url: string): boolean {
+  try {
+    const host = new URL(url).hostname;
+    return (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host.startsWith('192.168.') ||
+      host.startsWith('10.') ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+    );
+  } catch {
+    return false;
+  }
+}
+
 function detectInitialRelayUrl(): string {
   if (typeof window === 'undefined') return '';
   const params = new URLSearchParams(window.location.search);
@@ -215,8 +230,9 @@ export function useBridgeSocket() {
     async (callId: string): Promise<RTCPeerConnection | null> => {
       try {
         setMicError(null);
+        const offlineLocal = isPrivateLocalRelay(relayBaseUrl);
         const pc = new RTCPeerConnection({
-          iceServers: [{urls: 'stun:stun.l.google.com:19302'}],
+          iceServers: offlineLocal ? [] : [{urls: 'stun:stun.l.google.com:19302'}],
         });
         pcRef.current = pc;
 
@@ -266,7 +282,7 @@ export function useBridgeSocket() {
         return null;
       }
     },
-    [sendEvent]
+    [sendEvent, relayBaseUrl]
   );
 
   const handleWebRtcSignal = useCallback(

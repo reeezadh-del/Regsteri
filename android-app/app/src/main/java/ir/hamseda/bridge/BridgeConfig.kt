@@ -54,7 +54,7 @@ object BridgeConfig {
 
     fun isHotspotMode(context: Context): Boolean {
         return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getBoolean(KEY_HOTSPOT_MODE, false)
+            .getBoolean(KEY_HOTSPOT_MODE, true)
     }
 
     fun setHotspotMode(context: Context, enabled: Boolean) {
