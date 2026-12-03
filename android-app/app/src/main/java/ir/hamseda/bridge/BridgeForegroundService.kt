@@ -58,6 +58,7 @@ class BridgeForegroundService : Service() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val syncExecutor = Executors.newSingleThreadExecutor()
+    private var localHotspotServer: LocalHotspotServer? = null
     private var webSocket: WebSocket? = null
     private var isConnected = false
     private var shouldRun = true
@@ -134,6 +135,8 @@ class BridgeForegroundService : Service() {
         syncExecutor.shutdownNow()
         webSocket?.close(1000, "Stopped")
         webSocket = null
+        localHotspotServer?.stop()
+        localHotspotServer = null
         isConnected = false
         instance = null
         emitStatus(false, "سرویس پل متوقف شد")
@@ -144,16 +147,37 @@ class BridgeForegroundService : Service() {
 
     private fun connectSocket() {
         val code = BridgeConfig.getRoomCode(this)
-        val relay = BridgeConfig.getRelayUrl(this)
+        val hotspotMode = BridgeConfig.isHotspotMode(this)
         val name = BridgeConfig.getDeviceName(this)
 
         if (code.length != 6) {
             emitStatus(false, "کد اتصال ۶ رقمی وارد نشده است")
             return
         }
-        if (relay.isEmpty() || BridgeConfig.isAiStudioProxyUrl(relay)) {
-            emitStatus(false, "آدرس سرور رله عمومی وارد نشده است. آدرس پیش‌نمایش AI Studio به‌دلیل ورود گوگل کار نمی‌کند.")
-            return
+
+        val relay = if (hotspotMode) {
+            if (localHotspotServer == null) {
+                localHotspotServer = LocalHotspotServer(applicationContext)
+            }
+            val started = localHotspotServer?.start() == true
+            if (!started) {
+                emitStatus(false, "خطا در راه‌اندازی سرور آفلاین نقطه اتصال روی پورت ${LocalHotspotServer.DEFAULT_PORT}")
+                scheduleReconnect(5000L)
+                return
+            }
+            val ips = LocalHotspotServer.getLocalIpAddresses()
+            val primaryIp = ips.firstOrNull() ?: "192.168.43.1"
+            emitStatus(false, "سرور نقطه اتصال فعال است: http://$primaryIp:${LocalHotspotServer.DEFAULT_PORT}")
+            "http://127.0.0.1:${LocalHotspotServer.DEFAULT_PORT}"
+        } else {
+            localHotspotServer?.stop()
+            localHotspotServer = null
+            val configured = BridgeConfig.getRelayUrl(this)
+            if (configured.isEmpty() || BridgeConfig.isAiStudioProxyUrl(configured)) {
+                emitStatus(false, "آدرس سرور رله عمومی وارد نشده است. آدرس پیش‌نمایش AI Studio به‌دلیل ورود گوگل کار نمی‌کند.")
+                return
+            }
+            configured
         }
 
         webSocket?.cancel()

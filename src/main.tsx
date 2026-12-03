@@ -39,6 +39,8 @@ if (typeof document !== 'undefined') {
   );
 }
 
-registerSW({immediate: true});
+if ('serviceWorker' in navigator) {
+  registerSW({immediate: true});
+}
 
 createRoot(document.getElementById('root')!).render(<App />);

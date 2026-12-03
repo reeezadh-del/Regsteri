@@ -359,6 +359,14 @@ export const PairingSetupModal: React.FC<PairingSetupModalProps> = ({
             <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
               آدرس پیش‌نمایش AI Studio به‌دلیل قفل کوکی گوگل روی اپلیکیشن اندروید خطای ریدایرکت می‌دهد. مخزن گیت‌هاب را با فایل <code dir="ltr">render.yaml</code> روی Render (رایگان) یا Docker بالا بیاورید و آدرس آن را اینجا و در اپ اندروید وارد کنید.
             </p>
+            <div className="mt-3 rounded-2xl bg-[#F2F2F7] dark:bg-zinc-900 p-3.5 text-[11px] leading-relaxed text-zinc-700 dark:text-zinc-300 space-y-1">
+              <div className="font-bold text-[#6D38FF] dark:text-[#9D7BFF]">
+                اتصال آفلاین بدون اینترنت (از طریق نقطه اتصال / Hotspot)
+              </div>
+              <p>
+                در اپلیکیشن اندروید گزینه «اتصال آفلاین (نقطه اتصال)» را انتخاب کرده و هات‌اسپات یکی از گوشی‌ها را روشن کنید. سپس کد QR نمایش‌داده‌شده در اندروید را با دوربین آیفون اسکن کنید یا آدرس <code dir="ltr" className="font-mono-tabular">http://192.168.43.1:8765</code> را در Safari آیفون باز کنید تا بدون نیاز به اینترنت متصل شوند.
+              </p>
+            </div>
           </div>
         </div>
       </div>

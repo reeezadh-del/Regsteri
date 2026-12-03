@@ -11,6 +11,7 @@ object BridgeConfig {
     private const val KEY_RELAY = "relay_url"
     private const val KEY_NAME = "device_name"
     private const val KEY_ACTIVE = "bridge_active"
+    private const val KEY_HOTSPOT_MODE = "hotspot_mode"
 
     const val DEFAULT_RELAY_URL = ""
     const val ACTION_STATUS = "ir.hamseda.bridge.STATUS_UPDATE"
@@ -23,8 +24,12 @@ object BridgeConfig {
     }
 
     fun getRoomCode(context: Context): String {
-        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString(KEY_CODE, "") ?: ""
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val existing = prefs.getString(KEY_CODE, "") ?: ""
+        if (Regex("^\\d{6}$").matches(existing)) return existing
+        val generated = (100000..999999).random().toString()
+        prefs.edit().putString(KEY_CODE, generated).apply()
+        return generated
     }
 
     fun getRelayUrl(context: Context): String {
@@ -45,6 +50,17 @@ object BridgeConfig {
     fun isActive(context: Context): Boolean {
         return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getBoolean(KEY_ACTIVE, false)
+    }
+
+    fun isHotspotMode(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_HOTSPOT_MODE, false)
+    }
+
+    fun setHotspotMode(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean(KEY_HOTSPOT_MODE, enabled)
+            .apply()
     }
 
     fun save(context: Context, code: String, relayUrl: String, deviceName: String, active: Boolean) {

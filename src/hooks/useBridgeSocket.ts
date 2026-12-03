@@ -11,7 +11,7 @@ import type {
   UssdResultPayload,
   WebRtcSignalPayload,
 } from '../types/bridge';
-import {isUssdCode} from '../utils/formatters';
+import {isUssdCode, safeUuid} from '../utils/formatters';
 
 const STORAGE_CODE_KEY = 'hamseda_room_code';
 const STORAGE_ROLE_KEY = 'hamseda_device_role';
@@ -638,7 +638,7 @@ export function useBridgeSocket() {
   // Actions
   const sendSms = useCallback(
     (to: string, body: string, contactName?: string, simSlot?: SimSlot) => {
-      const id = crypto.randomUUID();
+      const id = safeUuid();
       sendEvent('sms:send', {id, to, body, contactName, simSlot});
     },
     [sendEvent]
@@ -646,7 +646,7 @@ export function useBridgeSocket() {
 
   const ingestAndroidSms = useCallback(
     (from: string, body: string, contactName?: string) => {
-      const id = crypto.randomUUID();
+      const id = safeUuid();
       sendEvent('sms:incoming', {id, from, body, contactName});
     },
     [sendEvent]
@@ -668,7 +668,7 @@ export function useBridgeSocket() {
 
   const dialCall = useCallback(
     async (to: string, contactName?: string, simSlot: SimSlot = 1) => {
-      const callId = crypto.randomUUID();
+      const callId = safeUuid();
       sendEvent('call:dial', {id: callId, to, contactName, simSlot});
       if (!isUssdCode(to)) {
         await startWebRtcOffer(callId);
@@ -680,7 +680,7 @@ export function useBridgeSocket() {
 
   const triggerAndroidIncomingCall = useCallback(
     async (from: string, contactName?: string) => {
-      const callId = crypto.randomUUID();
+      const callId = safeUuid();
       sendEvent('call:incoming', {id: callId, from, contactName});
       await startWebRtcOffer(callId);
       return callId;
