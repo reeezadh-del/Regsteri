@@ -21,12 +21,15 @@ import android.telephony.SmsManager
 import android.telephony.TelephonyManager
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
+import java.io.IOException
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
@@ -34,6 +37,10 @@ class BridgeForegroundService : Service() {
 
     private val client = OkHttpClient.Builder()
         .pingInterval(20, TimeUnit.SECONDS)
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
         .build()
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -41,6 +48,7 @@ class BridgeForegroundService : Service() {
     private var isConnected = false
     private var shouldRun = true
     private var activeCallId: String? = null
+    private var reconnectDelayMs = 4000L
 
     companion object {
         private const val CHANNEL_ID = "hamseda_bridge_channel"
@@ -61,7 +69,6 @@ class BridgeForegroundService : Service() {
                 svc.webSocket?.send(frame.toString())
                 svc.emitStatus(true, "رویداد ارسال شد: $event")
             } else {
-                // Start service if needed and queue warning
                 val intent = Intent(context, BridgeForegroundService::class.java)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     context.startForegroundService(intent)
@@ -80,6 +87,7 @@ class BridgeForegroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         shouldRun = true
+        reconnectDelayMs = 4000L
         val notif = buildNotification("در حال برقراری ارتباط با آیفون...")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
@@ -108,12 +116,62 @@ class BridgeForegroundService : Service() {
         val relay = BridgeConfig.getRelayUrl(this)
         val name = BridgeConfig.getDeviceName(this)
 
-        if (code.length != 6 || relay.isEmpty()) {
+        if (code.length != 6) {
             emitStatus(false, "کد اتصال ۶ رقمی وارد نشده است")
+            return
+        }
+        if (relay.isEmpty() || BridgeConfig.isAiStudioProxyUrl(relay)) {
+            emitStatus(false, "آدرس سرور رله عمومی وارد نشده است. آدرس پیش‌نمایش AI Studio به‌دلیل ورود گوگل کار نمی‌کند.")
             return
         }
 
         webSocket?.cancel()
+
+        // Preflight health check so 302 redirects / 404 errors give clear diagnostics instead of Sec-WebSocket-Accept failures
+        val healthRequest = Request.Builder().url("$relay/api/health").get().build()
+        client.newCall(healthRequest).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (!shouldRun) return
+                isConnected = false
+                updateNotification("خطا در دسترسی به سرور رله")
+                emitStatus(false, "سرور رله در دسترس نیست: ${e.message ?: "خطای شبکه"}")
+                scheduleReconnect(8000L)
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                val statusCode = response.code
+                val location = response.header("Location") ?: ""
+                val bodyStr = try { response.body?.string() ?: "" } catch (_: Exception) { "" }
+                response.close()
+
+                if (!shouldRun) return
+
+                if (statusCode in 300..399) {
+                    isConnected = false
+                    updateNotification("سرور رله نیاز به تغییر آدرس دارد")
+                    val hint = if (location.contains("cookie_check") || location.contains("accounts.google")) {
+                        "این آدرس پشت صفحه ورود گوگل قرار دارد (کد $statusCode) و برای اپ اندروید قابل استفاده نیست. آدرس سرور رله اختصاصی (Render، Railway یا IP لوکال) را وارد کنید."
+                    } else {
+                        "سرور رله ریدایرکت داد (کد $statusCode به $location). آدرس مستقیم سرور رله را وارد کنید."
+                    }
+                    emitStatus(false, hint)
+                    return
+                }
+
+                if (statusCode != 200 || !bodyStr.contains("\"ok\":true")) {
+                    isConnected = false
+                    updateNotification("سرور رله پاسخ معتبر نداد")
+                    emitStatus(false, "سرور رله پاسخ نداد (کد $statusCode). مطمئن شوید سرور Node.js هم‌صدا روی این آدرس اجرا شده است.")
+                    scheduleReconnect(10000L)
+                    return
+                }
+
+                openWebSocketConnection(relay, code, name)
+            }
+        })
+    }
+
+    private fun openWebSocketConnection(relay: String, code: String, name: String) {
         val wsBase = relay.replaceFirst(Regex("^http", RegexOption.IGNORE_CASE), "ws")
         val encodedName = URLEncoder.encode(name, "UTF-8")
         val wsUrl = "$wsBase/ws?code=$code&role=android&name=$encodedName"
@@ -122,6 +180,7 @@ class BridgeForegroundService : Service() {
         webSocket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(ws: WebSocket, response: Response) {
                 isConnected = true
+                reconnectDelayMs = 4000L
                 updateNotification("متصل به آیفون · کد $code")
                 emitStatus(true, "اتصال زنده برقرار شد (کد $code)")
                 sendTelemetry(ws)
@@ -139,19 +198,29 @@ class BridgeForegroundService : Service() {
 
             override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
                 isConnected = false
+                val httpCode = response?.code
+                val msg = when {
+                    httpCode != null && httpCode in 300..399 ->
+                        "سرور رله ریدایرکت داد (کد $httpCode) و اجازه اتصال WebSocket نداد."
+                    t.message?.contains("Sec-WebSocket-Accept") == true ->
+                        "سرور پاسخ WebSocket نداد (کد ${httpCode ?: "نامشخص"}). آدرس سرور رله را بررسی کنید."
+                    else -> "خطا در اتصال: ${t.message ?: "قطع شبکه"}"
+                }
                 updateNotification("در حال تلاش برای اتصال مجدد...")
-                emitStatus(false, "خطا در اتصال: ${t.message ?: "قطع شبکه"}")
+                emitStatus(false, msg)
                 scheduleReconnect()
             }
         })
     }
 
-    private fun scheduleReconnect() {
+    private fun scheduleReconnect(customDelayMs: Long? = null) {
         if (!shouldRun) return
+        val delay = customDelayMs ?: reconnectDelayMs
+        reconnectDelayMs = (reconnectDelayMs * 2).coerceAtMost(20000L)
         mainHandler.removeCallbacksAndMessages(null)
         mainHandler.postDelayed({
             if (shouldRun) connectSocket()
-        }, 4000)
+        }, delay)
     }
 
     private fun sendTelemetry(ws: WebSocket) {

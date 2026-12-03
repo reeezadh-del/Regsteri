@@ -42,6 +42,8 @@ export const PairingSetupModal: React.FC<PairingSetupModalProps> = ({
   const [nameDraft, setNameDraft] = useState(deviceName);
   const [relayDraft, setRelayDraft] = useState(relayBaseUrl);
   const [relaySaved, setRelaySaved] = useState(false);
+  const [relayTestStatus, setRelayTestStatus] = useState<{ok: boolean; text: string} | null>(null);
+  const [testingRelay, setTestingRelay] = useState(false);
 
   useEffect(() => {
     setNameDraft(deviceName);
@@ -281,11 +283,11 @@ export const PairingSetupModal: React.FC<PairingSetupModalProps> = ({
           </form>
 
           {/* Relay Server URL (for GitHub Pages / custom host) */}
-          <div className="pt-4 border-t border-slate-100 dark:border-slate-800">
-            <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5">
-              آدرس سرور رله (برای میزبانی روی GitHub Pages)
+          <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2">
+            <label className="block text-xs font-medium text-slate-500 dark:text-slate-400">
+              آدرس سرور رله (برای اتصال از GitHub Pages و اپ اندروید)
             </label>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <input
                 type="url"
                 dir="ltr"
@@ -293,10 +295,49 @@ export const PairingSetupModal: React.FC<PairingSetupModalProps> = ({
                 onChange={(e) => {
                   setRelayDraft(e.target.value);
                   setRelaySaved(false);
+                  setRelayTestStatus(null);
                 }}
-                placeholder="https://..."
-                className="flex-1 min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 text-xs font-mono-tabular text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                placeholder="https://hamseda-relay.onrender.com"
+                className="flex-1 min-w-[200px] min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 text-xs font-mono-tabular text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
+              <button
+                type="button"
+                disabled={testingRelay}
+                onClick={() => {
+                  const clean = relayDraft.trim().replace(/\/+$/, '');
+                  if (!/^https?:\/\//i.test(clean)) {
+                    setRelayTestStatus({ok: false, text: 'آدرس باید با https:// یا http:// شروع شود.'});
+                    return;
+                  }
+                  const lower = clean.toLowerCase();
+                  if ((lower.includes('ais-pre-') || lower.includes('ais-dev-')) && lower.includes('.run.app')) {
+                    setRelayTestStatus({
+                      ok: false,
+                      text: 'آدرس پیش‌نمایش AI Studio به‌دلیل ورود گوگل روی موبایل و گیت‌هاب پیجز کار نمی‌کند.',
+                    });
+                    return;
+                  }
+                  setTestingRelay(true);
+                  setRelayTestStatus(null);
+                  void fetch(`${clean}/api/health`)
+                    .then(async (res) => {
+                      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                      const data = (await res.json()) as {ok?: boolean};
+                      if (!data.ok) throw new Error('Invalid response');
+                      setRelayTestStatus({ok: true, text: 'سرور رله سالم و آماده اتصال است.'});
+                    })
+                    .catch(() => {
+                      setRelayTestStatus({
+                        ok: false,
+                        text: 'اتصال برقرار نشد؛ مطمئن شوید سرور Node.js روی این آدرس فعال است.',
+                      });
+                    })
+                    .finally(() => setTestingRelay(false));
+                }}
+                className="min-h-[42px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap disabled:opacity-50"
+              >
+                {testingRelay ? 'در حال تست...' : 'تست سرور'}
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -305,11 +346,19 @@ export const PairingSetupModal: React.FC<PairingSetupModalProps> = ({
                     setTimeout(() => setRelaySaved(false), 2000);
                   }
                 }}
-                className="min-h-[42px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+                className="min-h-[42px] px-4 rounded-xl bg-[#007AFF] text-white text-xs font-medium hover:bg-[#0066D6] whitespace-nowrap"
               >
                 {relaySaved ? 'ذخیره شد' : 'اعمال سرور'}
               </button>
             </div>
+            {relayTestStatus && (
+              <p className={`text-[11px] ${relayTestStatus.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}`}>
+                {relayTestStatus.text}
+              </p>
+            )}
+            <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+              آدرس پیش‌نمایش AI Studio به‌دلیل قفل کوکی گوگل روی اپلیکیشن اندروید خطای ریدایرکت می‌دهد. مخزن گیت‌هاب را با فایل <code dir="ltr">render.yaml</code> روی Render (رایگان) یا Docker بالا بیاورید و آدرس آن را اینجا و در اپ اندروید وارد کنید.
+            </p>
           </div>
         </div>
       </div>

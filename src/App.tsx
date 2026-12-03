@@ -247,11 +247,31 @@ export default function App() {
           </div>
         )}
 
-        {isInitializing || !room ? (
+        {isInitializing ? (
           <div className="rounded-[22px] bg-white dark:bg-[#1C1C1E] border border-zinc-200/80 dark:border-zinc-800 p-10 space-y-4">
             <div className="h-5 w-48 bg-zinc-200 dark:bg-zinc-800 rounded animate-pulse" />
             <div className="h-4 w-72 bg-zinc-100 dark:bg-zinc-800/60 rounded animate-pulse" />
             <div className="h-64 w-full bg-zinc-100 dark:bg-zinc-800/40 rounded-2xl animate-pulse" />
+          </div>
+        ) : !room ? (
+          <div className="rounded-[22px] bg-white dark:bg-[#1C1C1E] border border-zinc-200/80 dark:border-zinc-800 p-8 sm:p-10 text-center space-y-4 shadow-xs">
+            <div className="mx-auto w-12 h-12 rounded-2xl bg-[#007AFF]/10 text-[#007AFF] flex items-center justify-center">
+              <QrCode className="w-6 h-6" />
+            </div>
+            <h2 className="text-base font-bold text-zinc-900 dark:text-white">
+              سرور رله هم‌صدا هنوز متصل نشده است
+            </h2>
+            <p className="max-w-md mx-auto text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
+              برای برقراری ارتباط زنده بین گوشی اندروید و آیفون از روی گیت‌هاب، سرور رله Node.js را روی Render، Railway یا سیستم خودتان اجرا کرده و آدرس آن را وارد کنید.
+            </p>
+            <button
+              type="button"
+              onClick={() => setPairingOpen(true)}
+              className="min-h-[44px] px-6 rounded-xl bg-[#007AFF] hover:bg-[#0066D6] text-white text-xs font-medium inline-flex items-center gap-2"
+            >
+              <QrCode className="w-4 h-4" />
+              <span>تنظیم آدرس سرور رله</span>
+            </button>
           </div>
         ) : (
           <>

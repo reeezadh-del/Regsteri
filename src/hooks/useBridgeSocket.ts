@@ -14,10 +14,14 @@ const STORAGE_CODE_KEY = 'hamseda_room_code';
 const STORAGE_ROLE_KEY = 'hamseda_device_role';
 const STORAGE_NAME_KEY = 'hamseda_device_name';
 const STORAGE_RELAY_KEY = 'hamseda_relay_url';
-const DEFAULT_CLOUD_RELAY = 'https://ais-pre-zymzd666b44damv3ssesbp-217222272827.europe-west3.run.app';
 
 function normalizeRelayUrl(raw: string): string {
   return raw.trim().replace(/\/+$/, '');
+}
+
+function isAiStudioProxyUrl(url: string): boolean {
+  const lower = url.trim().toLowerCase();
+  return (lower.includes('ais-pre-') || lower.includes('ais-dev-')) && lower.includes('.run.app');
 }
 
 function detectInitialRelayUrl(): string {
@@ -29,16 +33,21 @@ function detectInitialRelayUrl(): string {
     localStorage.setItem(STORAGE_RELAY_KEY, clean);
     return clean;
   }
+  const onGitHubPages = window.location.hostname.endsWith('github.io');
   const saved = localStorage.getItem(STORAGE_RELAY_KEY);
   if (saved && /^https?:\/\//i.test(saved)) {
-    return normalizeRelayUrl(saved);
+    const cleanSaved = normalizeRelayUrl(saved);
+    if (!(onGitHubPages && isAiStudioProxyUrl(cleanSaved))) {
+      return cleanSaved;
+    }
+    localStorage.removeItem(STORAGE_RELAY_KEY);
   }
   const envRelay = (import.meta as unknown as {env?: Record<string, string | undefined>}).env?.VITE_RELAY_URL;
   if (envRelay && /^https?:\/\//i.test(envRelay)) {
     return normalizeRelayUrl(envRelay);
   }
-  if (window.location.hostname.endsWith('github.io')) {
-    return DEFAULT_CLOUD_RELAY;
+  if (onGitHubPages) {
+    return '';
   }
   return window.location.origin;
 }
@@ -303,7 +312,22 @@ export function useBridgeSocket() {
   useEffect(() => {
     let active = true;
     async function ensureRoom() {
+      if (!relayBaseUrl) {
+        if (active) {
+          setIsInitializing(false);
+          setErrorMsg('برای اتصال زنده روی GitHub Pages، آدرس سرور رله (مثلاً Render، Railway یا سرور Node.js) را از دکمه «اتصال» در بالا وارد کنید.');
+        }
+        return;
+      }
+      if (typeof window !== 'undefined' && relayBaseUrl !== window.location.origin && isAiStudioProxyUrl(relayBaseUrl)) {
+        if (active) {
+          setIsInitializing(false);
+          setErrorMsg('آدرس پیش‌نمایش AI Studio (ais-pre / ais-dev) به‌دلیل قفل ورود گوگل از بیرون قابل استفاده نیست. آدرس سرور رله عمومی خود را وارد کنید.');
+        }
+        return;
+      }
       setIsInitializing(true);
+      setErrorMsg(null);
       try {
         if (roomCode && /^\d{6}$/.test(roomCode)) {
           const check = await fetch(`${relayBaseUrl}/api/rooms/${roomCode}`);
@@ -333,7 +357,7 @@ export function useBridgeSocket() {
         }
       } catch {
         if (active) {
-          setErrorMsg('امکان اتصال به سرور رله هم‌صدا وجود ندارد. آدرس سرور را بررسی کنید.');
+          setErrorMsg('امکان اتصال به سرور رله هم‌صدا وجود ندارد. آدرس سرور را بررسی و دوباره تست کنید.');
           setIsInitializing(false);
         }
       }

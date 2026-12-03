@@ -29,6 +29,7 @@ jobs:
       - name: Build static PWA bundle for GitHub Pages
         env:
           VITE_BASE_PATH: /${{ github.event.repository.name }}/
+          VITE_RELAY_URL: ${{ vars.VITE_RELAY_URL }}
         run: npm run build
       - uses: actions/upload-pages-artifact@v3
         with:

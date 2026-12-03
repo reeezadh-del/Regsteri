@@ -14,6 +14,13 @@ import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import java.io.IOException
+import java.util.concurrent.TimeUnit
 
 class MainActivity : AppCompatActivity() {
 
@@ -21,8 +28,15 @@ class MainActivity : AppCompatActivity() {
     private lateinit var relayInput: EditText
     private lateinit var deviceNameInput: EditText
     private lateinit var toggleButton: Button
+    private lateinit var testRelayButton: Button
     private lateinit var statusText: TextView
     private lateinit var logText: TextView
+
+    private val testClient = OkHttpClient.Builder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .build()
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -46,6 +60,7 @@ class MainActivity : AppCompatActivity() {
         relayInput = findViewById(R.id.input_relay_url)
         deviceNameInput = findViewById(R.id.input_device_name)
         toggleButton = findViewById(R.id.btn_toggle_bridge)
+        testRelayButton = findViewById(R.id.btn_test_relay)
         statusText = findViewById(R.id.txt_status)
         logText = findViewById(R.id.txt_logs)
 
@@ -55,20 +70,30 @@ class MainActivity : AppCompatActivity() {
 
         refreshButtonState()
 
+        testRelayButton.setOnClickListener {
+            testRelayServer()
+        }
+
         toggleButton.setOnClickListener {
             if (BridgeConfig.isActive(this)) {
                 stopBridgeService()
             } else {
+                applyParsedPairingLinkIfPresent()
                 val code = codeInput.text.toString().trim()
-                val relay = relayInput.text.toString().trim()
+                val relay = relayInput.text.toString().trim().trimEnd('/')
                 val name = deviceNameInput.text.toString().trim().ifEmpty { "گوشی اندروید" }
 
                 if (!Regex("^\\d{6}$").matches(code)) {
                     statusText.text = "کد اتصال باید دقیقاً ۶ رقم باشد."
                     return@setOnClickListener
                 }
-                if (!relay.startsWith("http://") && !relay.startsWith("https://")) {
-                    statusText.text = "آدرس سرور رله معتبر نیست."
+                if (!relay.startsWith("http://", ignoreCase = true) && !relay.startsWith("https://", ignoreCase = true)) {
+                    statusText.text = "آدرس سرور رله را وارد کنید (مثلاً https://hamseda-relay.onrender.com یا http://192.168.1.10:3000)."
+                    return@setOnClickListener
+                }
+                if (BridgeConfig.isAiStudioProxyUrl(relay)) {
+                    statusText.text = "آدرس پیش‌نمایش AI Studio (ais-pre / ais-dev) به‌دلیل قفل ورود گوگل روی اندروید کار نمی‌کند."
+                    appendLog("سرور رله Node.js خود را روی Render، Railway یا شبکه لوکال اجرا کرده و آدرس آن را وارد کنید.")
                     return@setOnClickListener
                 }
 
@@ -92,6 +117,63 @@ class MainActivity : AppCompatActivity() {
     override fun onStop() {
         unregisterReceiver(statusReceiver)
         super.onStop()
+    }
+
+    private fun applyParsedPairingLinkIfPresent() {
+        val fromRelay = BridgeConfig.parsePairingUrl(relayInput.text.toString())
+        if (fromRelay.first != null) codeInput.setText(fromRelay.first)
+        if (fromRelay.second != null) relayInput.setText(fromRelay.second)
+
+        val fromCode = BridgeConfig.parsePairingUrl(codeInput.text.toString())
+        if (fromCode.first != null) codeInput.setText(fromCode.first)
+        if (fromCode.second != null) relayInput.setText(fromCode.second)
+    }
+
+    private fun testRelayServer() {
+        applyParsedPairingLinkIfPresent()
+        val relay = relayInput.text.toString().trim().trimEnd('/')
+        if (!relay.startsWith("http://", ignoreCase = true) && !relay.startsWith("https://", ignoreCase = true)) {
+            statusText.text = "ابتدا آدرس معتبر سرور رله را وارد کنید."
+            return
+        }
+        if (BridgeConfig.isAiStudioProxyUrl(relay)) {
+            statusText.text = "آدرس AI Studio برای اپ موبایل قابل اتصال نیست"
+            appendLog("آدرس‌های ais-pre و ais-dev نیاز به کوکی مرورگر گوگل دارند. از سرور Render یا IP لوکال استفاده کنید.")
+            return
+        }
+
+        statusText.text = "در حال تست سرور رله..."
+        val req = Request.Builder().url("$relay/api/health").get().build()
+        testClient.newCall(req).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                runOnUiThread {
+                    statusText.text = "خطا در اتصال به سرور رله"
+                    appendLog("تست ناموفق: ${e.message ?: "پاسخی دریافت نشد"}")
+                }
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                val code = response.code
+                val body = try { response.body?.string() ?: "" } catch (_: Exception) { "" }
+                response.close()
+                runOnUiThread {
+                    when {
+                        code == 200 && body.contains("\"ok\":true") -> {
+                            statusText.text = "سرور رله سالم و آماده اتصال است"
+                            appendLog("تست موفق (200 OK) · می‌توانید پل را شروع کنید.")
+                        }
+                        code in 300..399 -> {
+                            statusText.text = "سرور ریدایرکت شد (کد $code)"
+                            appendLog("این آدرس مستقیم به سرور هم‌صدا وصل نیست.")
+                        }
+                        else -> {
+                            statusText.text = "پاسخ نامعتبر از سرور (کد $code)"
+                            appendLog("مسیر /api/health روی این سرور فعال نیست.")
+                        }
+                    }
+                }
+            }
+        })
     }
 
     private fun requestPermissionsAndStart() {
@@ -144,10 +226,19 @@ class MainActivity : AppCompatActivity() {
         val connected = BridgeForegroundService.isSocketConnected()
         toggleButton.text = if (active) "توقف پل هم‌صدا" else "شروع انتقال به آیفون"
         statusText.text = when {
-            !active -> "آماده اتصال — کد ۶ رقمی آیفون را وارد کنید"
+            !active -> "آماده اتصال — کد ۶ رقمی آیفون و آدرس سرور رله را وارد کنید"
             connected -> "متصل به آیفون — انتقال خودکار تماس و پیامک فعال است"
             else -> "در حال برقراری اتصال زنده با سرور..."
         }
+    }
+
+    private fun appendLog(log: String) {
+        if (log.isBlank()) return
+        val newLine = "• $log"
+        val existingLines = logText.text.toString().lines().filter { it.isNotBlank() }
+        if (existingLines.firstOrNull() == newLine) return
+        val lines = (listOf(newLine) + existingLines).take(8)
+        logText.text = lines.joinToString("\n")
     }
 
     private fun updateUiStatus(connected: Boolean, log: String) {
@@ -155,13 +246,9 @@ class MainActivity : AppCompatActivity() {
         statusText.text = when {
             !active -> "متوقف شده"
             connected -> "متصل به آیفون — پل فعال است"
-            else -> "در حال اتصال مجدد..."
+            else -> "خطا در اتصال به سرور رله"
         }
-        if (log.isNotBlank()) {
-            val prev = logText.text.toString()
-            val lines = (listOf("• $log") + prev.lines().filter { it.isNotBlank() }).take(8)
-            logText.text = lines.joinToString("\n")
-        }
+        appendLog(log)
         refreshButtonState()
     }
 }
