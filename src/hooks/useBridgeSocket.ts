@@ -13,6 +13,35 @@ import type {
 const STORAGE_CODE_KEY = 'hamseda_room_code';
 const STORAGE_ROLE_KEY = 'hamseda_device_role';
 const STORAGE_NAME_KEY = 'hamseda_device_name';
+const STORAGE_RELAY_KEY = 'hamseda_relay_url';
+const DEFAULT_CLOUD_RELAY = 'https://ais-pre-zymzd666b44damv3ssesbp-217222272827.europe-west3.run.app';
+
+function normalizeRelayUrl(raw: string): string {
+  return raw.trim().replace(/\/+$/, '');
+}
+
+function detectInitialRelayUrl(): string {
+  if (typeof window === 'undefined') return '';
+  const params = new URLSearchParams(window.location.search);
+  const urlRelay = params.get('relay')?.trim();
+  if (urlRelay && /^https?:\/\//i.test(urlRelay)) {
+    const clean = normalizeRelayUrl(urlRelay);
+    localStorage.setItem(STORAGE_RELAY_KEY, clean);
+    return clean;
+  }
+  const saved = localStorage.getItem(STORAGE_RELAY_KEY);
+  if (saved && /^https?:\/\//i.test(saved)) {
+    return normalizeRelayUrl(saved);
+  }
+  const envRelay = (import.meta as unknown as {env?: Record<string, string | undefined>}).env?.VITE_RELAY_URL;
+  if (envRelay && /^https?:\/\//i.test(envRelay)) {
+    return normalizeRelayUrl(envRelay);
+  }
+  if (window.location.hostname.endsWith('github.io')) {
+    return DEFAULT_CLOUD_RELAY;
+  }
+  return window.location.origin;
+}
 
 function detectDefaultRole(): DeviceRole {
   if (typeof navigator === 'undefined') return 'iphone';
@@ -36,6 +65,8 @@ function detectDefaultDeviceName(role: DeviceRole): string {
 }
 
 export function useBridgeSocket() {
+  const [relayBaseUrl, setRelayBaseUrlState] = useState<string>(() => detectInitialRelayUrl());
+
   const [roomCode, setRoomCode] = useState<string>(() => {
     const params = new URLSearchParams(window.location.search);
     const urlCode = params.get('code')?.trim();
@@ -275,7 +306,7 @@ export function useBridgeSocket() {
       setIsInitializing(true);
       try {
         if (roomCode && /^\d{6}$/.test(roomCode)) {
-          const check = await fetch(`/api/rooms/${roomCode}`);
+          const check = await fetch(`${relayBaseUrl}/api/rooms/${roomCode}`);
           if (check.ok) {
             const data = (await check.json()) as {room: BridgeRoom; presence: RoomPresence};
             if (active) {
@@ -286,7 +317,7 @@ export function useBridgeSocket() {
             return;
           }
         }
-        const res = await fetch('/api/rooms', {
+        const res = await fetch(`${relayBaseUrl}/api/rooms`, {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify(roomCode && /^\d{6}$/.test(roomCode) ? {code: roomCode} : {}),
@@ -302,7 +333,7 @@ export function useBridgeSocket() {
         }
       } catch {
         if (active) {
-          setErrorMsg('امکان اتصال به سرور هم‌صدا وجود ندارد.');
+          setErrorMsg('امکان اتصال به سرور رله هم‌صدا وجود ندارد. آدرس سرور را بررسی کنید.');
           setIsInitializing(false);
         }
       }
@@ -311,17 +342,17 @@ export function useBridgeSocket() {
     return () => {
       active = false;
     };
-  }, [roomCode]);
+  }, [roomCode, relayBaseUrl]);
 
-  // Connect WebSocket when roomCode, role, or deviceName changes
+  // Connect WebSocket when roomCode, role, deviceName, or relayBaseUrl changes
   useEffect(() => {
-    if (!roomCode || !/^\d{6}$/.test(roomCode)) return;
+    if (!roomCode || !/^\d{6}$/.test(roomCode) || !relayBaseUrl) return;
     let disposed = false;
 
     const connect = () => {
       if (disposed) return;
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const wsUrl = `${protocol}//${window.location.host}/ws?code=${encodeURIComponent(roomCode)}&role=${encodeURIComponent(role)}&name=${encodeURIComponent(deviceName)}`;
+      const wsBase = relayBaseUrl.replace(/^http/i, 'ws');
+      const wsUrl = `${wsBase}/ws?code=${encodeURIComponent(roomCode)}&role=${encodeURIComponent(role)}&name=${encodeURIComponent(deviceName)}`;
       const ws = new WebSocket(wsUrl);
       wsRef.current = ws;
 
@@ -418,7 +449,7 @@ export function useBridgeSocket() {
           ) {
             new Notification(created.contactName || created.threadNumber, {
               body: created.body,
-              icon: '/pwa-192x192.png',
+              icon: './pwa-192x192.png',
             });
           }
         } else if (event === 'sms:updated') {
@@ -458,7 +489,7 @@ export function useBridgeSocket() {
             if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && document.hidden) {
               new Notification('تماس ورودی از اندروید', {
                 body: call.contactName ? `${call.contactName} (${call.number})` : call.number,
-                icon: '/pwa-192x192.png',
+                icon: './pwa-192x192.png',
               });
             }
           } else if (call.status !== 'ringing') {
@@ -512,7 +543,15 @@ export function useBridgeSocket() {
       }
       stopRingtone();
     };
-  }, [roomCode, role, deviceName, startRingtone, stopRingtone, cleanupWebRTC, handleWebRtcSignal]);
+  }, [roomCode, role, deviceName, relayBaseUrl, startRingtone, stopRingtone, cleanupWebRTC, handleWebRtcSignal]);
+
+  const setRelayBaseUrl = useCallback((nextUrl: string) => {
+    const clean = normalizeRelayUrl(nextUrl);
+    if (!/^https?:\/\//i.test(clean)) return false;
+    localStorage.setItem(STORAGE_RELAY_KEY, clean);
+    setRelayBaseUrlState(clean);
+    return true;
+  }, []);
 
   const switchRole = useCallback(
     (nextRole: DeviceRole) => {
@@ -540,14 +579,18 @@ export function useBridgeSocket() {
   }, []);
 
   const createNewRoom = useCallback(async () => {
-    const res = await fetch('/api/rooms', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
+    const res = await fetch(`${relayBaseUrl}/api/rooms`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: '{}',
+    });
     if (!res.ok) return;
     const data = (await res.json()) as {room: BridgeRoom; presence: RoomPresence};
     localStorage.setItem(STORAGE_CODE_KEY, data.room.code);
     setRoomCode(data.room.code);
     setRoom(data.room);
     setPresence(data.presence);
-  }, []);
+  }, [relayBaseUrl]);
 
   // Actions
   const sendSms = useCallback(
@@ -649,6 +692,8 @@ export function useBridgeSocket() {
   );
 
   return {
+    relayBaseUrl,
+    setRelayBaseUrl,
     roomCode,
     role,
     deviceName,

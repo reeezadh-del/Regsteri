@@ -2,22 +2,24 @@
 
 وب‌اپلیکیشن نصب‌پذیر (PWA) و سرور رله لحظه‌ای (`Express + WebSocket + WebRTC`) برای انتقال تماس‌ها و پیامک‌های گوشی اندروید به آیفون و برقراری تماس و ارسال پیامک از آیفون.
 
-## انتشار روی گیت‌هاب و اجرای سرور
+## میزبانی خودکار رابط کاربری روی GitHub Pages
 
-> **نکته فنی مهم:** سرویس **GitHub Pages** فقط فایل‌های استاتیک HTML/JS را میزبانی می‌کند و نمی‌تواند سرور Node.js و WebSocket (`server.ts`) را اجرا کند. برای استفاده از گیت‌هاب، مخزن را در گیت‌هاب قرار دهید و آن را به یک سرویس اجرای Node.js/Docker (مانند **Render**، **Railway**، **Fly.io** یا سرور شخصی Ubuntu با Docker) متصل کنید.
+فایل `.github/workflows/deploy-pages.yml` طوری تنظیم شده است که با هر Push روی شاخه `main`، نسخه PWA برای **GitHub Pages** ساخته و منتشر شود:
 
-### ۱. ارسال پروژه به گیت‌هاب
+1. پروژه را در یک مخزن گیت‌هاب Push کنید:
+   ```bash
+   git init
+   git add .
+   git commit -m "Deploy HamSeda"
+   git branch -M main
+   git remote add origin https://github.com/USERNAME/REPO_NAME.git
+   git push -u origin main
+   ```
+2. در مخزن گیت‌هاب وارد مسیر **Settings → Pages** شوید و در بخش **Build and deployment** گزینه **Source** را روی **GitHub Actions** قرار دهید.
+3. پس از چند ثانیه، آدرس `https://USERNAME.github.io/REPO_NAME/` فعال می‌شود و می‌توانید آن را روی آیفون و اندروید نصب کنید.
+4. در مودال **اتصال دستگاه**، آدرس سرور رله (به‌صورت پیش‌فرض سرور ابری فعال یا سرور Node.js اختصاصی خودتان) قابل مشاهده و تغییر است.
 
-```bash
-git init
-git add .
-git commit -m "Initial commit: HamSeda Android-to-iPhone call and SMS bridge"
-git branch -M main
-git remote add origin https://github.com/USERNAME/REPO_NAME.git
-git push -u origin main
-```
-
-### ۲. اجرا روی سرور با Node.js 22+
+## اجرای سرور رله اختصاصی (Node.js / Docker)
 
 ```bash
 npm ci
@@ -25,7 +27,7 @@ npm run build
 NODE_ENV=production PORT=3000 npm start
 ```
 
-### ۳. اجرا با Docker
+یا با Docker:
 
 ```bash
 docker build -t hamseda-bridge .

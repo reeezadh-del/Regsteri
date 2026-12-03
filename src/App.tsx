@@ -23,6 +23,8 @@ type ActiveTab = 'messages' | 'calls' | 'contacts' | 'android';
 
 export default function App() {
   const {
+    relayBaseUrl,
+    setRelayBaseUrl,
     roomCode,
     role,
     deviceName,
@@ -282,6 +284,7 @@ export default function App() {
               <AndroidHostPanel
                 room={room}
                 role={role}
+                relayBaseUrl={relayBaseUrl}
                 androidOnline={presence.androidOnline}
                 iphoneOnline={presence.iphoneOnline}
                 onSwitchRole={switchRole}
@@ -350,10 +353,12 @@ export default function App() {
         roomCode={roomCode}
         role={role}
         deviceName={deviceName}
+        relayBaseUrl={relayBaseUrl}
         androidOnline={presence.androidOnline}
         iphoneOnline={presence.iphoneOnline}
         onSwitchRole={switchRole}
         onUpdateDeviceName={setDeviceName}
+        onUpdateRelayUrl={setRelayBaseUrl}
         onJoinCode={joinRoomCode}
         onCreateNewRoom={createNewRoom}
       />

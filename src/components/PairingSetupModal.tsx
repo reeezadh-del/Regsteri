@@ -10,10 +10,12 @@ interface PairingSetupModalProps {
   roomCode: string;
   role: DeviceRole;
   deviceName: string;
+  relayBaseUrl: string;
   androidOnline: boolean;
   iphoneOnline: boolean;
   onSwitchRole: (role: DeviceRole) => void;
   onUpdateDeviceName: (name: string) => void;
+  onUpdateRelayUrl: (url: string) => boolean;
   onJoinCode: (code: string) => Promise<boolean>;
   onCreateNewRoom: () => Promise<void>;
 }
@@ -24,10 +26,12 @@ export const PairingSetupModal: React.FC<PairingSetupModalProps> = ({
   roomCode,
   role,
   deviceName,
+  relayBaseUrl,
   androidOnline,
   iphoneOnline,
   onSwitchRole,
   onUpdateDeviceName,
+  onUpdateRelayUrl,
   onJoinCode,
   onCreateNewRoom,
 }) => {
@@ -36,15 +40,25 @@ export const PairingSetupModal: React.FC<PairingSetupModalProps> = ({
   const [joinError, setJoinError] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState(deviceName);
+  const [relayDraft, setRelayDraft] = useState(relayBaseUrl);
+  const [relaySaved, setRelaySaved] = useState(false);
 
   useEffect(() => {
     setNameDraft(deviceName);
   }, [deviceName]);
 
+  useEffect(() => {
+    setRelayDraft(relayBaseUrl);
+  }, [relayBaseUrl]);
+
   const targetPartnerRole: DeviceRole = role === 'iphone' ? 'android' : 'iphone';
   const partnerUrl =
     typeof window !== 'undefined' && roomCode
-      ? `${window.location.origin}/?code=${roomCode}&role=${targetPartnerRole}`
+      ? `${window.location.origin}${window.location.pathname}?code=${roomCode}&role=${targetPartnerRole}${
+          relayBaseUrl && relayBaseUrl !== window.location.origin
+            ? `&relay=${encodeURIComponent(relayBaseUrl)}`
+            : ''
+        }`
       : '';
 
   useEffect(() => {
@@ -265,6 +279,38 @@ export const PairingSetupModal: React.FC<PairingSetupModalProps> = ({
             </div>
             {joinError && <p className="mt-2 text-xs text-red-600 dark:text-red-400">{joinError}</p>}
           </form>
+
+          {/* Relay Server URL (for GitHub Pages / custom host) */}
+          <div className="pt-4 border-t border-slate-100 dark:border-slate-800">
+            <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5">
+              آدرس سرور رله (برای میزبانی روی GitHub Pages)
+            </label>
+            <div className="flex items-center gap-2">
+              <input
+                type="url"
+                dir="ltr"
+                value={relayDraft}
+                onChange={(e) => {
+                  setRelayDraft(e.target.value);
+                  setRelaySaved(false);
+                }}
+                placeholder="https://..."
+                className="flex-1 min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 text-xs font-mono-tabular text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-600"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  if (onUpdateRelayUrl(relayDraft)) {
+                    setRelaySaved(true);
+                    setTimeout(() => setRelaySaved(false), 2000);
+                  }
+                }}
+                className="min-h-[42px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+              >
+                {relaySaved ? 'ذخیره شد' : 'اعمال سرور'}
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     </div>

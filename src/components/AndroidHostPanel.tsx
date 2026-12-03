@@ -16,6 +16,7 @@ import {formatPersianTime, normalizeDigits} from '../utils/formatters';
 interface AndroidHostPanelProps {
   room: BridgeRoom;
   role: DeviceRole;
+  relayBaseUrl: string;
   androidOnline: boolean;
   iphoneOnline: boolean;
   onSwitchRole: (role: DeviceRole) => void;
@@ -27,6 +28,7 @@ interface AndroidHostPanelProps {
 export const AndroidHostPanel: React.FC<AndroidHostPanelProps> = ({
   room,
   role,
+  relayBaseUrl,
   androidOnline,
   iphoneOnline,
   onSwitchRole,
@@ -44,7 +46,7 @@ export const AndroidHostPanel: React.FC<AndroidHostPanelProps> = ({
   const [fromName, setFromName] = useState('');
   const [smsText, setSmsText] = useState('');
 
-  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const origin = relayBaseUrl || (typeof window !== 'undefined' ? window.location.origin : '');
   const macroGuide = useMemo(
     () => getMacroDroidGuide(origin, room.code, room.bridgeToken),
     [origin, room.code, room.bridgeToken]
