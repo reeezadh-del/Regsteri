@@ -1,10 +1,12 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {
-  ArrowRight,
-  MessageSquarePlus,
+  ArrowUp,
+  ChevronLeft,
+  ChevronRight,
   Phone,
   Search,
-  Send,
+  SquarePen,
+  User,
   X,
 } from 'lucide-react';
 import type {BridgeContact, SmsMessage} from '../types/bridge';
@@ -154,65 +156,65 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
 
   const statusLabel = (msg: SmsMessage) => {
     if (msg.direction === 'incoming') return 'دریافتی';
-    if (msg.status === 'queued') return 'در صف ارسال روی اندروید';
-    if (msg.status === 'sent') return 'ارسال شده از سیم‌کارت';
-    if (msg.status === 'failed') return 'خطا در ارسال';
+    if (msg.status === 'queued') return 'در صف ارسال';
+    if (msg.status === 'sent') return 'تحویل به اندروید';
+    if (msg.status === 'failed') return 'ناموفق';
     return 'ارسال شده';
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-[340px_1fr] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden min-h-[560px] lg:h-[calc(100vh-195px)]">
-      {/* Thread List Pane */}
+    <div className="grid grid-cols-1 lg:grid-cols-[350px_1fr] bg-white dark:bg-[#1C1C1E] border border-zinc-200/80 dark:border-zinc-800 rounded-[22px] overflow-hidden min-h-[560px] lg:h-[calc(100vh-195px)] shadow-xs">
+      {/* iOS Messages Thread List */}
       <div
-        className={`flex flex-col border-l border-slate-200 dark:border-slate-800 ${
+        className={`flex flex-col border-l border-zinc-200/80 dark:border-zinc-800 ${
           selectedNumber ? 'hidden lg:flex' : 'flex'
         }`}
       >
-        <div className="p-4 border-b border-slate-100 dark:border-slate-800 space-y-3">
+        <div className="px-4 pt-4 pb-3 border-b border-zinc-200/70 dark:border-zinc-800 space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
-              صندوق پیامک‌ها
+            <h2 className="text-2xl font-bold tracking-tight text-zinc-900 dark:text-white">
+              پیام‌ها
             </h2>
             <button
               type="button"
               onClick={() => setComposeOpen(true)}
-              className="min-h-[40px] px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap"
+              aria-label="پیامک جدید"
+              className="min-h-[44px] min-w-[44px] rounded-full flex items-center justify-center text-[#007AFF] hover:bg-[#007AFF]/10 transition-colors"
             >
-              <MessageSquarePlus className="w-4 h-4" />
-              <span>پیامک جدید</span>
+              <SquarePen className="w-5 h-5" />
             </button>
           </div>
 
           <div className="relative">
-            <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="w-4 h-4 text-zinc-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="جستجوی شماره، نام یا متن پیام..."
-              className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 pr-9 pl-3 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600"
+              placeholder="جستجو"
+              className="w-full min-h-[38px] rounded-[11px] bg-zinc-100 dark:bg-zinc-800/90 pr-9 pl-3 text-sm text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-[#007AFF]"
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
+          <div className="grid grid-cols-2 gap-1 p-0.5 rounded-[10px] bg-zinc-100 dark:bg-zinc-800/90">
             <button
               type="button"
               onClick={() => setFilter('all')}
-              className={`min-h-[36px] rounded-lg text-xs font-medium transition-colors ${
+              className={`min-h-[34px] rounded-[8px] text-xs font-medium transition-all ${
                 filter === 'all'
-                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                  : 'text-slate-600 dark:text-slate-400'
+                  ? 'bg-white dark:bg-[#2C2C2E] text-zinc-900 dark:text-white shadow-xs'
+                  : 'text-zinc-600 dark:text-zinc-400'
               }`}
             >
-              همه گفتگوها
+              همه پیام‌ها
             </button>
             <button
               type="button"
               onClick={() => setFilter('unread')}
-              className={`min-h-[36px] rounded-lg text-xs font-medium transition-colors ${
+              className={`min-h-[34px] rounded-[8px] text-xs font-medium transition-all ${
                 filter === 'unread'
-                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                  : 'text-slate-600 dark:text-slate-400'
+                  ? 'bg-white dark:bg-[#2C2C2E] text-zinc-900 dark:text-white shadow-xs'
+                  : 'text-zinc-600 dark:text-zinc-400'
               }`}
             >
               خوانده‌نشده
@@ -220,21 +222,21 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+        <div className="flex-1 overflow-y-auto divide-y divide-zinc-100 dark:divide-zinc-800/80">
           {filteredThreads.length === 0 ? (
             <div className="p-8 text-center space-y-3">
-              <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
-                هنوز پیامکی منتقل نشده است
+              <p className="text-sm font-semibold text-zinc-800 dark:text-zinc-200">
+                صندوق پیام‌ها خالی است
               </p>
-              <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                با اتصال گوشی اندروید، پیامک‌های دریافتی بلافاصله اینجا ظاهر می‌شوند یا می‌توانید همین حالا پیامک جدیدی از آیفون ارسال کنید.
+              <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
+                پیامک‌های ورودی از گوشی اندروید در لحظه اینجا نمایش داده می‌شوند و می‌توانید مستقیم پاسخ دهید.
               </p>
               <button
                 type="button"
                 onClick={() => setComposeOpen(true)}
-                className="min-h-[40px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                className="min-h-[42px] px-4 rounded-xl bg-[#007AFF] text-white text-xs font-medium hover:bg-[#0066D6]"
               >
-                ارسال اولین پیامک
+                نوشتن پیامک جدید
               </button>
             </div>
           ) : (
@@ -245,31 +247,37 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
                   key={t.threadNumber}
                   type="button"
                   onClick={() => setSelectedNumber(t.threadNumber)}
-                  className={`w-full text-right px-4 py-3.5 transition-colors flex items-start justify-between gap-3 min-h-[68px] ${
+                  className={`w-full text-right px-4 py-3 transition-colors flex items-center gap-3 min-h-[72px] ${
                     isSelected
-                      ? 'bg-blue-50/70 dark:bg-blue-950/30'
-                      : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                      ? 'bg-[#007AFF]/10 dark:bg-[#007AFF]/20'
+                      : 'hover:bg-zinc-50 dark:hover:bg-zinc-800/40'
                   }`}
                 >
+                  <div className="w-2.5 shrink-0 flex items-center justify-center">
+                    {t.unreadCount > 0 && (
+                      <span className="w-2.5 h-2.5 rounded-full bg-[#007AFF]" aria-label="خوانده‌نشده" />
+                    )}
+                  </div>
+
+                  <div className="w-11 h-11 rounded-full bg-zinc-200/80 dark:bg-zinc-700/80 text-zinc-600 dark:text-zinc-200 flex items-center justify-center shrink-0">
+                    <User className="w-5 h-5" />
+                  </div>
+
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-semibold text-zinc-900 dark:text-white truncate">
                         {t.contactName || t.threadNumber}
                       </span>
-                      {t.unreadCount > 0 && (
-                        <span className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 tabular-nums">
-                          {t.unreadCount} جدید
-                        </span>
-                      )}
+                      <div className="flex items-center gap-1 text-[11px] text-zinc-400 tabular-nums shrink-0">
+                        <span>{formatPersianTime(t.lastMessage.timestamp)}</span>
+                        <ChevronLeft className="w-3.5 h-3.5 text-zinc-300 dark:text-zinc-600" />
+                      </div>
                     </div>
-                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 truncate">
+                    <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400 truncate">
                       {t.lastMessage.direction === 'outgoing' ? 'شما: ' : ''}
                       {t.lastMessage.body}
                     </p>
                   </div>
-                  <span className="text-[11px] text-slate-400 tabular-nums whitespace-nowrap shrink-0">
-                    {formatPersianTime(t.lastMessage.timestamp)}
-                  </span>
                 </button>
               );
             })
@@ -277,7 +285,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
         </div>
       </div>
 
-      {/* Active Thread Pane */}
+      {/* iOS Messages Active Conversation */}
       <div
         className={`flex flex-col h-full ${
           selectedNumber ? 'flex' : 'hidden lg:flex'
@@ -285,22 +293,27 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
       >
         {activeThread ? (
           <>
-            <div className="px-4 sm:px-6 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
-              <div className="flex items-center gap-3 min-w-0">
+            <div className="px-4 sm:px-6 py-3 border-b border-zinc-200/80 dark:border-zinc-800 bg-zinc-50/80 dark:bg-zinc-900/70 backdrop-blur-md flex items-center justify-between gap-4">
+              <div className="flex items-center gap-2 min-w-0">
                 <button
                   type="button"
                   onClick={() => setSelectedNumber(null)}
-                  className="lg:hidden min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-                  aria-label="بازگشت به فهرست"
+                  className="lg:hidden min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-[#007AFF] hover:bg-[#007AFF]/10"
+                  aria-label="بازگشت"
                 >
-                  <ArrowRight className="w-5 h-5" />
+                  <ChevronRight className="w-6 h-6" />
                 </button>
+
+                <div className="w-9 h-9 rounded-full bg-zinc-200 dark:bg-zinc-700 text-zinc-600 dark:text-zinc-200 flex items-center justify-center shrink-0">
+                  <User className="w-4 h-4" />
+                </div>
+
                 <div className="min-w-0">
-                  <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+                  <h3 className="text-sm font-semibold text-zinc-900 dark:text-white truncate">
                     {activeThread.contactName || activeThread.threadNumber}
                   </h3>
                   {activeThread.contactName && (
-                    <div dir="ltr" className="text-xs font-mono-tabular text-slate-500 dark:text-slate-400">
+                    <div dir="ltr" className="text-[11px] font-mono-tabular text-zinc-500 dark:text-zinc-400">
                       {activeThread.threadNumber}
                     </div>
                   )}
@@ -310,17 +323,17 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
               <button
                 type="button"
                 onClick={() => onDialNumber(activeThread.threadNumber, activeThread.contactName)}
-                className="min-h-[42px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-2 whitespace-nowrap shrink-0"
+                className="min-h-[40px] px-3.5 rounded-full bg-[#34C759]/12 text-[#248A3D] dark:text-[#34C759] text-xs font-medium hover:bg-[#34C759]/20 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
               >
-                <Phone className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                <span>تماس با این شماره</span>
+                <Phone className="w-3.5 h-3.5" />
+                <span>تماس صوتی</span>
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4 bg-slate-50/50 dark:bg-slate-950/40">
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-3 bg-white dark:bg-black">
               {activeThread.messages.length === 0 ? (
-                <div className="h-full flex items-center justify-center text-xs text-slate-500 dark:text-slate-400">
-                  پیامی در این گفتگو ثبت نشده است. متن خود را در کادر پایین بنویسید.
+                <div className="h-full flex items-center justify-center text-xs text-zinc-500 dark:text-zinc-400">
+                  پیامکی ثبت نشده است. اولین پیام را بنویسید.
                 </div>
               ) : (
                 activeThread.messages.map((m) => {
@@ -331,15 +344,15 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
                       className={`flex flex-col ${isOut ? 'items-start' : 'items-end'}`}
                     >
                       <div
-                        className={`max-w-[82%] sm:max-w-[70%] rounded-2xl px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap ${
+                        className={`max-w-[82%] sm:max-w-[68%] rounded-[20px] px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap ${
                           isOut
-                            ? 'bg-blue-600 text-white rounded-br-sm'
-                            : 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-bl-sm'
+                            ? 'bg-[#007AFF] text-white rounded-br-[6px]'
+                            : 'bg-[#E9E9EB] dark:bg-[#262629] text-zinc-900 dark:text-zinc-100 rounded-bl-[6px]'
                         }`}
                       >
                         {m.body}
                       </div>
-                      <div className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-400 tabular-nums px-1">
+                      <div className="mt-1 flex items-center gap-1.5 text-[11px] text-zinc-400 tabular-nums px-1.5">
                         <span>{formatPersianDateTime(m.timestamp)}</span>
                         <span aria-hidden="true">·</span>
                         <span>{statusLabel(m)}</span>
@@ -351,67 +364,70 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
               <div ref={bottomRef} />
             </div>
 
+            {/* iOS Rounded Capsule Input Composer */}
             <form
               onSubmit={handleReplySubmit}
-              className="p-3 sm:p-4 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center gap-2"
+              className="p-3 sm:px-5 sm:py-3.5 border-t border-zinc-200/80 dark:border-zinc-800 bg-white dark:bg-[#1C1C1E]"
             >
-              <input
-                type="text"
-                value={replyText}
-                onChange={(e) => setReplyText(e.target.value)}
-                placeholder="پیامک خود را برای ارسال از طریق سیم‌کارت اندروید بنویسید..."
-                className="flex-1 min-h-[46px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-4 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600"
-              />
-              <button
-                type="submit"
-                disabled={!replyText.trim()}
-                className="min-h-[46px] px-5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white text-xs font-medium inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
-              >
-                <Send className="w-4 h-4" />
-                <span>ارسال</span>
-              </button>
+              <div className="flex items-center gap-2 rounded-full border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 pr-4 pl-1.5 py-1">
+                <input
+                  type="text"
+                  value={replyText}
+                  onChange={(e) => setReplyText(e.target.value)}
+                  placeholder="پیامک (از طریق سیم‌کارت اندروید)..."
+                  className="flex-1 min-h-[38px] bg-transparent text-sm text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={!replyText.trim()}
+                  aria-label="ارسال پیامک"
+                  className="w-9 h-9 rounded-full bg-[#007AFF] hover:bg-[#0066D6] disabled:bg-zinc-300 dark:disabled:bg-zinc-700 text-white flex items-center justify-center transition-colors shrink-0"
+                >
+                  <ArrowUp className="w-4 h-4" />
+                </button>
+              </div>
             </form>
           </>
         ) : (
-          <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
-            <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+          <div className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-zinc-50/40 dark:bg-black/40">
+            <h3 className="text-base font-semibold text-zinc-900 dark:text-white">
               یک گفتگو را انتخاب کنید
             </h3>
-            <p className="mt-2 max-w-sm text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-              تمام پیامک‌های ورودی گوشی اندروید شما در لحظه به اینجا منتقل می‌شوند و می‌توانید مستقیم از آیفون پاسخ دهید.
+            <p className="mt-2 max-w-sm text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
+              پیامک‌های گوشی اندروید به‌صورت لحظه‌ای در این بخش نمایش داده می‌شوند و از روی آیفون قابل پاسخ‌گویی هستند.
             </p>
             <button
               type="button"
               onClick={() => setComposeOpen(true)}
-              className="mt-5 min-h-[44px] px-5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium inline-flex items-center gap-2"
+              className="mt-5 min-h-[44px] px-5 rounded-full bg-[#007AFF] hover:bg-[#0066D6] text-white text-xs font-medium inline-flex items-center gap-2"
             >
-              <MessageSquarePlus className="w-4 h-4" />
+              <SquarePen className="w-4 h-4" />
               <span>نوشتن پیامک جدید</span>
             </button>
           </div>
         )}
       </div>
 
-      {/* Compose New SMS Modal */}
+      {/* Compose New SMS Sheet */}
       {composeOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-2xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+          <div className="w-full max-w-md rounded-[24px] bg-white dark:bg-[#1C1C1E] border border-zinc-200/80 dark:border-zinc-800 p-6 shadow-2xl">
             <div className="flex items-center justify-between mb-4">
-              <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
-                ارسال پیامک جدید از خط اندروید
+              <h3 className="text-base font-bold text-zinc-900 dark:text-white">
+                پیامک جدید
               </h3>
               <button
                 type="button"
                 onClick={() => setComposeOpen(false)}
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
             <form onSubmit={handleComposeSubmit} className="space-y-4">
               <div>
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
-                  شماره گیرنده
+                <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1.5">
+                  گیرنده
                 </label>
                 <input
                   type="tel"
@@ -420,7 +436,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
                   placeholder="09123456789"
                   value={composeTo}
                   onChange={(e) => setComposeTo(e.target.value)}
-                  className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 text-sm font-mono-tabular text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  className="w-full min-h-[44px] rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 px-3.5 text-sm font-mono-tabular text-zinc-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#007AFF]"
                 />
                 {contacts.length > 0 && (
                   <div className="mt-2 flex flex-wrap gap-1.5">
@@ -429,7 +445,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
                         key={c.id}
                         type="button"
                         onClick={() => setComposeTo(c.number)}
-                        className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                        className="px-2.5 py-1 rounded-lg bg-zinc-100 dark:bg-zinc-800 text-[11px] text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700"
                       >
                         {c.name}
                       </button>
@@ -438,7 +454,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
                 )}
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+                <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1.5">
                   متن پیامک
                 </label>
                 <textarea
@@ -446,21 +462,21 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
                   required
                   value={composeBody}
                   onChange={(e) => setComposeBody(e.target.value)}
-                  placeholder="متن پیام خود را بنویسید..."
-                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-3.5 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  placeholder="متن پیام..."
+                  className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 p-3.5 text-sm text-zinc-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#007AFF]"
                 />
               </div>
               <div className="flex items-center justify-end gap-2 pt-2">
                 <button
                   type="button"
                   onClick={() => setComposeOpen(false)}
-                  className="min-h-[44px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                  className="min-h-[44px] px-4 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-xs font-medium text-zinc-700 dark:text-zinc-200"
                 >
-                  انصراف
+                  لغو
                 </button>
                 <button
                   type="submit"
-                  className="min-h-[44px] px-5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium"
+                  className="min-h-[44px] px-5 rounded-xl bg-[#007AFF] hover:bg-[#0066D6] text-white text-xs font-medium"
                 >
                   ارسال پیامک
                 </button>

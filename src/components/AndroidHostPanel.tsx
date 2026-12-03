@@ -138,32 +138,52 @@ export const AndroidHostPanel: React.FC<AndroidHostPanelProps> = ({
 
   return (
     <div className="space-y-6">
+      {/* Standalone Android APK Notice */}
+      <div className="rounded-[22px] bg-white dark:bg-[#1C1C1E] border border-zinc-200/80 dark:border-zinc-800 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xs">
+        <div>
+          <h3 className="text-sm font-bold text-zinc-900 dark:text-white">
+            اپلیکیشن مستقل اندروید (فایل نصبی APK)
+          </h3>
+          <p className="mt-1 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
+            پروژه بومی اندروید در پوشه <code dir="ltr" className="font-mono-tabular text-[#007AFF]">android-app/</code> قرار دارد و با پوش روی گیت‌هاب، فایل <code dir="ltr" className="font-mono-tabular">app-debug.apk</code> به‌صورت خودکار در بخش <strong>Actions → Build Android APK</strong> ساخته می‌شود. کد اتصال شما: <span dir="ltr" className="font-mono-tabular font-semibold text-zinc-900 dark:text-white">{room.code}</span>
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => copy('roomCodeBanner', room.code)}
+          className="min-h-[40px] px-4 rounded-xl bg-[#007AFF] hover:bg-[#0066D6] text-white text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+        >
+          {copiedKey === 'roomCodeBanner' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+          <span>{copiedKey === 'roomCodeBanner' ? 'کد کپی شد' : 'کپی کد برای اپ اندروید'}</span>
+        </button>
+      </div>
+
       {/* Architecture Overview & Method Selector */}
-      <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-5 border-b border-slate-100 dark:border-slate-800">
+      <div className="rounded-[22px] bg-white dark:bg-[#1C1C1E] border border-zinc-200/80 dark:border-zinc-800 p-6 shadow-xs">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-5 border-b border-zinc-100 dark:border-zinc-800">
           <div>
-            <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+            <h2 className="text-lg font-bold text-zinc-900 dark:text-white">
               راه‌اندازی گوشی اندروید (میزبان سیم‌کارت)
             </h2>
-            <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-              برای انتقال خودکار تماس و پیامک سیم‌کارت به آیفون، یکی از سه روش زیر را روی گوشی اندروید خود فعال کنید.
+            <p className="mt-1 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
+              برای انتقال خودکار تماس و پیامک سیم‌کارت به آیفون، از اپلیکیشن مستقل اندروید یا یکی از روش‌های زیر استفاده کنید.
             </p>
           </div>
-          <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-2 shrink-0">
+          <div className="text-xs text-zinc-500 dark:text-zinc-400 flex items-center gap-2 shrink-0">
             <span>اندروید: {androidOnline ? 'متصل' : 'آفلاین'}</span>
             <span aria-hidden="true">·</span>
             <span>آیفون: {iphoneOnline ? 'متصل' : 'آفلاین'}</span>
           </div>
         </div>
 
-        <div className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-2 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
+        <div className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-1 p-1 rounded-[12px] bg-zinc-100 dark:bg-zinc-800">
           <button
             type="button"
             onClick={() => setSetupTab('host')}
-            className={`min-h-[44px] rounded-lg px-3 text-xs font-medium inline-flex items-center justify-center gap-2 transition-colors ${
+            className={`min-h-[42px] rounded-[9px] px-3 text-xs font-medium inline-flex items-center justify-center gap-2 transition-all ${
               setupTab === 'host'
-                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                : 'text-slate-600 dark:text-slate-400'
+                ? 'bg-white dark:bg-[#2C2C2E] text-zinc-900 dark:text-white shadow-xs'
+                : 'text-zinc-600 dark:text-zinc-400'
             }`}
           >
             <Smartphone className="w-4 h-4" />
@@ -172,10 +192,10 @@ export const AndroidHostPanel: React.FC<AndroidHostPanelProps> = ({
           <button
             type="button"
             onClick={() => setSetupTab('macrodroid')}
-            className={`min-h-[44px] rounded-lg px-3 text-xs font-medium inline-flex items-center justify-center gap-2 transition-colors ${
+            className={`min-h-[42px] rounded-[9px] px-3 text-xs font-medium inline-flex items-center justify-center gap-2 transition-all ${
               setupTab === 'macrodroid'
-                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                : 'text-slate-600 dark:text-slate-400'
+                ? 'bg-white dark:bg-[#2C2C2E] text-zinc-900 dark:text-white shadow-xs'
+                : 'text-zinc-600 dark:text-zinc-400'
             }`}
           >
             <Webhook className="w-4 h-4" />
@@ -184,10 +204,10 @@ export const AndroidHostPanel: React.FC<AndroidHostPanelProps> = ({
           <button
             type="button"
             onClick={() => setSetupTab('kotlin')}
-            className={`min-h-[44px] rounded-lg px-3 text-xs font-medium inline-flex items-center justify-center gap-2 transition-colors ${
+            className={`min-h-[42px] rounded-[9px] px-3 text-xs font-medium inline-flex items-center justify-center gap-2 transition-all ${
               setupTab === 'kotlin'
-                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                : 'text-slate-600 dark:text-slate-400'
+                ? 'bg-white dark:bg-[#2C2C2E] text-zinc-900 dark:text-white shadow-xs'
+                : 'text-zinc-600 dark:text-zinc-400'
             }`}
           >
             <Code2 className="w-4 h-4" />

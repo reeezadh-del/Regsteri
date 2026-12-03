@@ -33,3 +33,8 @@ NODE_ENV=production PORT=3000 npm start
 docker build -t hamseda-bridge .
 docker run -d -p 3000:3000 -v hamseda_data:/app/data --name hamseda hamseda-bridge
 ```
+
+## برنامه مستقل اندروید (`android-app/`)
+
+پروژه کامل و بومی اندروید (Kotlin) در پوشه `android-app/` قرار دارد. پس از پوش کردن به گیت‌هاب، ورک‌فلو **Build Android APK** فایل نصب `app-debug.apk` را می‌سازد و از بخش **Actions → Build Android APK → Artifacts** قابل دانلود و نصب روی گوشی اندروید است.
+
