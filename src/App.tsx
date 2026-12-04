@@ -62,6 +62,9 @@ function SignalBarsSvg({strength = 4, active = true}: {strength?: number; active
 
 export default function App() {
   const {
+    relayBaseUrl,
+    isNativeApp,
+    isDiscoveringHost,
     roomCode,
     role,
     deviceName,
@@ -76,6 +79,7 @@ export default function App() {
     lastUssdResult,
     syncingContacts,
     syncingMessages,
+    syncingCalls,
     hasMoreAndroidMessages,
     incomingSmsAlert,
     soundAlertsEnabled,
@@ -83,6 +87,8 @@ export default function App() {
     setDeviceName,
     joinRoomCode,
     createNewRoom,
+    setRelayServerUrl,
+    discoverOfflineHost,
     sendSms,
     ingestAndroidSms,
     markThreadRead,
@@ -95,6 +101,7 @@ export default function App() {
     deleteContact,
     requestSyncContacts,
     requestSyncMessages,
+    requestSyncCalls,
     clearUssdResult,
     toggleMicMute,
     dismissIncomingSmsAlert,
@@ -185,9 +192,12 @@ export default function App() {
       requestSyncContacts();
     } else if (activeTab === 'messages') {
       requestSyncMessages(false);
+    } else if (activeTab === 'calls') {
+      requestSyncCalls();
     } else {
       requestSyncContacts();
       requestSyncMessages(false);
+      requestSyncCalls();
     }
   };
 
@@ -201,7 +211,7 @@ export default function App() {
     {id: 'android', label: 'تنظیمات', count: role === 'android' ? pendingCmdCount : 0},
   ];
 
-  const isSyncingAny = syncingContacts || syncingMessages;
+  const isSyncingAny = syncingContacts || syncingMessages || syncingCalls;
 
   return (
     <div className="min-h-screen flex flex-col bg-white dark:bg-black text-zinc-900 dark:text-zinc-100">
@@ -398,16 +408,29 @@ export default function App() {
               اتصال آفلاین وای‌فای / هات‌اسپات برقرار نیست
             </h2>
             <p className="max-w-md mx-auto text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
-              هات‌اسپات گوشی را روشن کنید یا هر دو گوشی را به یک وای‌فای مشترک وصل کنید، سپس در برنامه اندروید دکمه «شروع انتقال به آیفون» را بزنید و کد QR اندروید را با دوربین آیفون اسکن کنید.
+              هات‌اسپات گوشی را روشن کنید یا هر دو گوشی را به یک وای‌فای مشترک وصل کنید، سپس در برنامه اندروید دکمه «شروع انتقال به آیفون» را بزنید و روی آیفون دکمه جستجو یا تنظیم اتصال را بزنید.
             </p>
-            <button
-              type="button"
-              onClick={() => setPairingOpen(true)}
-              className="min-h-[44px] px-6 rounded-full bg-[#6D38FF] hover:bg-[#5B2BE0] text-white text-xs font-medium inline-flex items-center gap-2"
-            >
-              <QrCode className="w-4 h-4" />
-              <span>راهنمای اتصال آفلاین</span>
-            </button>
+            <div className="flex flex-wrap items-center justify-center gap-2.5">
+              {isNativeApp && (
+                <button
+                  type="button"
+                  disabled={isDiscoveringHost}
+                  onClick={() => void discoverOfflineHost()}
+                  className="min-h-[44px] px-5 rounded-full bg-[#34C759] hover:bg-[#2EB350] disabled:opacity-50 text-white text-xs font-medium inline-flex items-center gap-2"
+                >
+                  <RefreshCw className={`w-4 h-4 ${isDiscoveringHost ? 'animate-spin' : ''}`} />
+                  <span>{isDiscoveringHost ? 'در حال جستجوی اندروید...' : 'جستجوی خودکار هات‌اسپات'}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setPairingOpen(true)}
+                className="min-h-[44px] px-6 rounded-full bg-[#6D38FF] hover:bg-[#5B2BE0] text-white text-xs font-medium inline-flex items-center gap-2"
+              >
+                <QrCode className="w-4 h-4" />
+                <span>{isNativeApp ? 'تنظیم آدرس و کد اتصال' : 'راهنمای اتصال آفلاین'}</span>
+              </button>
+            </div>
           </div>
         ) : (
           <>
@@ -440,9 +463,11 @@ export default function App() {
                 androidDevice={room.androidDevice}
                 androidOnline={presence.androidOnline}
                 syncingContacts={syncingContacts}
+                syncingCalls={syncingCalls}
                 lastUssdResult={lastUssdResult}
                 onClearUssdResult={clearUssdResult}
                 onSyncContacts={requestSyncContacts}
+                onSyncCalls={requestSyncCalls}
                 onDialNumber={handleDialNumber}
                 onOpenSmsThread={handleOpenSmsThread}
                 onUpsertContact={upsertContact}
@@ -752,6 +777,9 @@ export default function App() {
         open={pairingOpen}
         onClose={() => setPairingOpen(false)}
         roomCode={roomCode}
+        relayBaseUrl={relayBaseUrl}
+        isNativeApp={isNativeApp}
+        isDiscoveringHost={isDiscoveringHost}
         role={role}
         deviceName={deviceName}
         androidOnline={presence.androidOnline}
@@ -760,6 +788,8 @@ export default function App() {
         onUpdateDeviceName={setDeviceName}
         onJoinCode={joinRoomCode}
         onCreateNewRoom={createNewRoom}
+        onSetRelayServerUrl={setRelayServerUrl}
+        onDiscoverOfflineHost={discoverOfflineHost}
       />
 
       <ActiveCallOverlay

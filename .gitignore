@@ -7,3 +7,7 @@ data/
 *.log
 .env*
 !.env.example
+ios/App/Pods/
+ios/build/
+ipa_out/
+*.ipa

@@ -1,6 +1,6 @@
 import React, {useEffect, useState} from 'react';
 import QRCode from 'qrcode';
-import {Check, Copy, QrCode, RefreshCw, Smartphone, X} from 'lucide-react';
+import {Check, Copy, QrCode, RefreshCw, Search, Smartphone, Wifi, X} from 'lucide-react';
 import type {DeviceRole} from '../types/bridge';
 import {normalizeDigits} from '../utils/formatters';
 
@@ -8,6 +8,9 @@ interface PairingSetupModalProps {
   open: boolean;
   onClose: () => void;
   roomCode: string;
+  relayBaseUrl: string;
+  isNativeApp?: boolean;
+  isDiscoveringHost?: boolean;
   role: DeviceRole;
   deviceName: string;
   androidOnline: boolean;
@@ -16,12 +19,17 @@ interface PairingSetupModalProps {
   onUpdateDeviceName: (name: string) => void;
   onJoinCode: (code: string) => Promise<boolean>;
   onCreateNewRoom: () => Promise<void>;
+  onSetRelayServerUrl?: (rawInput: string) => Promise<boolean>;
+  onDiscoverOfflineHost?: () => Promise<boolean>;
 }
 
 export const PairingSetupModal: React.FC<PairingSetupModalProps> = ({
   open,
   onClose,
   roomCode,
+  relayBaseUrl,
+  isNativeApp = false,
+  isDiscoveringHost = false,
   role,
   deviceName,
   androidOnline,
@@ -30,10 +38,15 @@ export const PairingSetupModal: React.FC<PairingSetupModalProps> = ({
   onUpdateDeviceName,
   onJoinCode,
   onCreateNewRoom,
+  onSetRelayServerUrl,
+  onDiscoverOfflineHost,
 }) => {
   const [qrSvg, setQrSvg] = useState<string>('');
   const [inputCode, setInputCode] = useState('');
   const [joinError, setJoinError] = useState<string | null>(null);
+  const [serverDraft, setServerDraft] = useState(relayBaseUrl);
+  const [serverFeedback, setServerFeedback] = useState<{ok: boolean; text: string} | null>(null);
+  const [connectingServer, setConnectingServer] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState(deviceName);
 
@@ -41,11 +54,19 @@ export const PairingSetupModal: React.FC<PairingSetupModalProps> = ({
     setNameDraft(deviceName);
   }, [deviceName]);
 
+  useEffect(() => {
+    setServerDraft(relayBaseUrl);
+  }, [relayBaseUrl]);
+
   const targetPartnerRole: DeviceRole = role === 'iphone' ? 'android' : 'iphone';
-  const partnerUrl =
-    typeof window !== 'undefined' && roomCode
-      ? `${window.location.origin}${window.location.pathname}?code=${roomCode}&role=${targetPartnerRole}`
-      : '';
+  const baseOrigin =
+    relayBaseUrl ||
+    (typeof window !== 'undefined' && window.location.protocol.startsWith('http')
+      ? `${window.location.origin}${window.location.pathname}`
+      : 'http://192.168.43.1:8765/');
+  const partnerUrl = roomCode
+    ? `${baseOrigin.replace(/\/+$/, '')}/?code=${roomCode}&role=${targetPartnerRole}`
+    : '';
 
   useEffect(() => {
     if (!open || !partnerUrl) return;
@@ -244,6 +265,76 @@ export const PairingSetupModal: React.FC<PairingSetupModalProps> = ({
             </div>
           </div>
 
+          {/* Offline Wi-Fi / Hotspot Server Address (Capacitor & Custom Local IP) */}
+          {isNativeApp && onSetRelayServerUrl && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                setConnectingServer(true);
+                setServerFeedback(null);
+                void onSetRelayServerUrl(serverDraft).then((ok) => {
+                  setConnectingServer(false);
+                  setServerFeedback(
+                    ok
+                      ? {ok: true, text: 'اتصال به سرور آفلاین اندروید برقرار شد.'}
+                      : {ok: false, text: 'پاسخی از این آدرس دریافت نشد. از یکسان بودن وای‌فای/هات‌اسپات مطمئن شوید.'}
+                  );
+                });
+              }}
+              className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-medium text-slate-500 dark:text-slate-400 inline-flex items-center gap-1.5">
+                  <Wifi className="w-3.5 h-3.5 text-[#6D38FF]" />
+                  <span>آدرس سرور یا لینک اتصال اندروید</span>
+                </label>
+                {onDiscoverOfflineHost && (
+                  <button
+                    type="button"
+                    disabled={isDiscoveringHost || connectingServer}
+                    onClick={() => {
+                      setServerFeedback(null);
+                      void onDiscoverOfflineHost().then((found) => {
+                        setServerFeedback(
+                          found
+                            ? {ok: true, text: 'گوشی اندروید روی هات‌اسپات پیدا و متصل شد.'}
+                            : {ok: false, text: 'هات‌اسپات خودکار پیدا نشد؛ آدرس IP داخل برنامه اندروید را وارد کنید.'}
+                        );
+                      });
+                    }}
+                    className="text-xs font-medium text-[#6D38FF] dark:text-[#9D7BFF] inline-flex items-center gap-1 disabled:opacity-50"
+                  >
+                    <Search className={`w-3.5 h-3.5 ${isDiscoveringHost ? 'animate-pulse' : ''}`} />
+                    <span>{isDiscoveringHost ? 'در حال جستجو...' : 'جستجوی خودکار'}</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  dir="ltr"
+                  placeholder="http://192.168.43.1:8765"
+                  value={serverDraft}
+                  onChange={(e) => setServerDraft(e.target.value)}
+                  className="flex-1 min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 text-base font-mono-tabular text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#6D38FF]"
+                />
+                <button
+                  type="submit"
+                  disabled={connectingServer || !serverDraft.trim()}
+                  className="min-h-[44px] px-4 rounded-xl bg-[#6D38FF] text-white text-xs font-medium hover:bg-[#5B2BE0] disabled:opacity-50 whitespace-nowrap"
+                >
+                  {connectingServer ? 'بررسی...' : 'اتصال'}
+                </button>
+              </div>
+              {serverFeedback && (
+                <p className={`text-xs ${serverFeedback.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}`}>
+                  {serverFeedback.text}
+                </p>
+              )}
+            </form>
+          )}
+
           {/* Manual Join Existing Room */}
           <form onSubmit={(e) => void handleJoinSubmit(e)} className="pt-4 border-t border-slate-100 dark:border-slate-800">
             <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">
@@ -276,7 +367,7 @@ export const PairingSetupModal: React.FC<PairingSetupModalProps> = ({
               اتصال کاملاً آفلاین بدون اینترنت (وای‌فای و هات‌اسپات)
             </div>
             <p>
-              این برنامه بدون نیاز به سرور اینترنتی کار می‌کند. کافی است هات‌اسپات گوشی را روشن کنید یا هر دو گوشی را به یک وای‌فای مشترک وصل کنید، سپس در اپلیکیشن اندروید «شروع انتقال به آیفون» را بزنید و کد QR نمایش‌داده‌شده در اندروید را با دوربین آیفون اسکن کنید.
+              این برنامه بدون نیاز به سرور اینترنتی کار می‌کند. کافی است هات‌اسپات گوشی را روشن کنید یا هر دو گوشی را به یک وای‌فای مشترک وصل کنید، سپس در اپلیکیشن اندروید «شروع انتقال به آیفون» را بزنید و کد یا آدرس محلی را متصل کنید.
             </p>
             <p className="text-zinc-500 dark:text-zinc-400">
               آدرس معمول هات‌اسپات اندروید: <code dir="ltr" className="font-mono-tabular">http://192.168.43.1:8765</code> · هات‌اسپات آیفون: <code dir="ltr" className="font-mono-tabular">http://172.20.10.x:8765</code>

@@ -1,0 +1,17 @@
+{
+	"appId": "ir.hamseda.ios",
+	"appName": "هم‌صدا",
+	"webDir": "dist",
+	"server": {
+		"iosScheme": "capacitor",
+		"allowNavigation": [
+			"*"
+		]
+	},
+	"ios": {
+		"contentInset": "never",
+		"allowsLinkPreview": false,
+		"preferredContentMode": "mobile"
+	},
+	"packageClassList": []
+}

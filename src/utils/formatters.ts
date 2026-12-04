@@ -80,6 +80,20 @@ export function isUssdCode(value: string): boolean {
   return clean.includes('*') || clean.includes('#');
 }
 
+export function samePhoneNumber(a?: string | null, b?: string | null): boolean {
+  if (!a || !b) return false;
+  const na = normalizeDigits(a).replace(/[^\d+]/g, '');
+  const nb = normalizeDigits(b).replace(/[^\d+]/g, '');
+  if (!na || !nb) return a.trim() === b.trim();
+  if (na === nb) return true;
+  const da = na.replace(/\+/g, '');
+  const db = nb.replace(/\+/g, '');
+  if (da.length >= 9 && db.length >= 9) {
+    return da.slice(-9) === db.slice(-9);
+  }
+  return da === db;
+}
+
 const AVATAR_COLORS = [
   'bg-[#5E5CE6]',
   'bg-[#6D28D9]',

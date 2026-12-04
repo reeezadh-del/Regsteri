@@ -205,9 +205,19 @@
                 android:layout_height="44dp"
                 android:layout_marginTop="8dp"
                 android:backgroundTint="#E5E5EA"
-                android:text="همگام‌سازی مخاطبین و پیامک‌ها"
+                android:text="همگام‌سازی مخاطبین، پیامک‌ها و تماس‌ها"
                 android:textColor="@color/text_primary"
                 android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/btn_battery_optimization"
+                android:layout_width="match_parent"
+                android:layout_height="42dp"
+                android:layout_marginTop="8dp"
+                android:backgroundTint="#FFF4E5"
+                android:text="تنظیم اجرای دائمی در پس‌زمینه (بدون توقف باتری)"
+                android:textColor="#9A5B00"
+                android:textSize="12sp" />
         </LinearLayout>
 
         <LinearLayout

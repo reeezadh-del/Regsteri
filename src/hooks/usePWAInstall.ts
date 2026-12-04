@@ -1,4 +1,5 @@
 import {useCallback, useEffect, useState} from 'react';
+import {Capacitor} from '@capacitor/core';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -9,7 +10,7 @@ const DISMISS_BANNER_KEY = 'hamseda_ios_install_dismissed';
 
 export function usePWAInstall() {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
-  const [isInstalled, setIsInstalled] = useState(false);
+  const [isInstalled, setIsInstalled] = useState(() => Capacitor.isNativePlatform());
   const [isIOS, setIsIOS] = useState(false);
   const [isIOSSafari, setIsIOSSafari] = useState(false);
   const [isInAppBrowser, setIsInAppBrowser] = useState(false);
@@ -20,6 +21,7 @@ export function usePWAInstall() {
 
   useEffect(() => {
     const isStandalone =
+      Capacitor.isNativePlatform() ||
       window.matchMedia('(display-mode: standalone)').matches ||
       (window.navigator as unknown as {standalone?: boolean}).standalone === true;
     setIsInstalled(isStandalone);

@@ -22,6 +22,7 @@ import {
   getAvatarColorClass,
   getAvatarInitial,
   normalizeDigits,
+  samePhoneNumber,
 } from '../utils/formatters';
 
 interface MessagesViewProps {
@@ -161,7 +162,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
         (a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()
       );
       const lastMessage = sorted[sorted.length - 1];
-      const contactMatch = contacts.find((c) => c.number === threadNumber);
+      const contactMatch = contacts.find((c) => samePhoneNumber(c.number, threadNumber));
       const contactName =
         contactMatch?.name ||
         [...sorted].reverse().find((m) => m.contactName)?.contactName;
@@ -196,9 +197,11 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
 
   const activeThread = useMemo(() => {
     if (!selectedNumber) return null;
-    const found = threads.find((t) => t.threadNumber === selectedNumber);
+    const found =
+      threads.find((t) => t.threadNumber === selectedNumber) ||
+      threads.find((t) => samePhoneNumber(t.threadNumber, selectedNumber));
     if (found) return found;
-    const contactMatch = contacts.find((c) => c.number === selectedNumber);
+    const contactMatch = contacts.find((c) => samePhoneNumber(c.number, selectedNumber));
     return {
       threadNumber: selectedNumber,
       contactName: contactMatch?.name,
@@ -237,7 +240,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
     e.preventDefault();
     const cleanedNumber = normalizeDigits(composeTo).replace(/[^\d+]/g, '');
     if (!cleanedNumber || !composeBody.trim()) return;
-    const contact = contacts.find((c) => c.number === cleanedNumber);
+    const contact = contacts.find((c) => samePhoneNumber(c.number, cleanedNumber));
     onSendSms(cleanedNumber, composeBody.trim(), contact?.name, selectedSim);
     setSelectedNumber(cleanedNumber);
     setComposeTo('');

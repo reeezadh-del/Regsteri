@@ -31,6 +31,7 @@ import {
   isUssdCode,
   normalizeDialTarget,
   normalizeDigits,
+  samePhoneNumber,
 } from '../utils/formatters';
 
 interface CallsAndDialerViewProps {
@@ -40,9 +41,11 @@ interface CallsAndDialerViewProps {
   androidDevice?: DeviceTelemetry;
   androidOnline?: boolean;
   syncingContacts?: boolean;
+  syncingCalls?: boolean;
   lastUssdResult?: UssdResultPayload | null;
   onClearUssdResult?: () => void;
   onSyncContacts?: () => void;
+  onSyncCalls?: () => void;
   onDialNumber: (number: string, contactName?: string, simSlot?: SimSlot) => void;
   onOpenSmsThread: (number: string) => void;
   onUpsertContact: (contact: {id?: string; name: string; number: string; notes?: string}) => void;
@@ -71,9 +74,11 @@ export const CallsAndDialerView: React.FC<CallsAndDialerViewProps> = ({
   androidDevice,
   androidOnline = false,
   syncingContacts = false,
+  syncingCalls = false,
   lastUssdResult,
   onClearUssdResult,
   onSyncContacts,
+  onSyncCalls,
   onDialNumber,
   onOpenSmsThread,
   onUpsertContact,
@@ -97,7 +102,7 @@ export const CallsAndDialerView: React.FC<CallsAndDialerViewProps> = ({
 
   const matchedContact = useMemo(() => {
     if (!cleanDialTarget || dialIsUssd) return undefined;
-    return contacts.find((c) => c.number === cleanDialTarget);
+    return contacts.find((c) => samePhoneNumber(c.number, cleanDialTarget));
   }, [cleanDialTarget, dialIsUssd, contacts]);
 
   const filteredCalls = useMemo(() => {
@@ -529,50 +534,87 @@ export const CallsAndDialerView: React.FC<CallsAndDialerViewProps> = ({
       {/* iOS Recents Call History */}
       <div className="bg-white dark:bg-black md:dark:bg-[#1C1C1E] md:rounded-[26px] md:border md:border-zinc-200/80 md:dark:border-zinc-800 overflow-hidden">
         <div className="px-4 md:px-6 py-4 border-b border-zinc-100 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-xl font-bold text-zinc-900 dark:text-white">
-            تماس‌های اخیر
-          </h2>
+          <div className="flex items-center gap-2">
+            <h2 className="text-xl font-bold text-zinc-900 dark:text-white">
+              تماس‌های اخیر
+            </h2>
+            {filteredCalls.length > 0 && (
+              <span className="text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">
+                ({filteredCalls.length})
+              </span>
+            )}
+          </div>
 
-          <div className="flex items-center gap-1 p-0.5 rounded-full bg-[#F2F2F7] dark:bg-zinc-800">
-            <button
-              type="button"
-              onClick={() => setCallFilter('all')}
-              className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition-all ${
-                callFilter === 'all'
-                  ? 'bg-white dark:bg-[#2C2C2E] text-zinc-900 dark:text-white shadow-xs'
-                  : 'text-zinc-600 dark:text-zinc-400'
-              }`}
-            >
-              همه
-            </button>
-            <button
-              type="button"
-              onClick={() => setCallFilter('missed')}
-              className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition-all ${
-                callFilter === 'missed'
-                  ? 'bg-white dark:bg-[#2C2C2E] text-[#FF3B30] shadow-xs'
-                  : 'text-zinc-600 dark:text-zinc-400'
-              }`}
-            >
-              بی‌پاسخ
-            </button>
+          <div className="flex items-center gap-2">
+            {onSyncCalls && (
+              <button
+                type="button"
+                disabled={!androidOnline || syncingCalls}
+                onClick={onSyncCalls}
+                className="min-h-[34px] px-3 rounded-full bg-[#6D38FF]/10 hover:bg-[#6D38FF]/20 disabled:opacity-45 text-[#6D38FF] dark:text-[#9D7BFF] text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${syncingCalls ? 'animate-spin' : ''}`} />
+                <span>{syncingCalls ? 'دریافت...' : 'به‌روزرسانی'}</span>
+              </button>
+            )}
+
+            <div className="flex items-center gap-1 p-0.5 rounded-full bg-[#F2F2F7] dark:bg-zinc-800">
+              <button
+                type="button"
+                onClick={() => setCallFilter('all')}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition-all ${
+                  callFilter === 'all'
+                    ? 'bg-white dark:bg-[#2C2C2E] text-zinc-900 dark:text-white shadow-xs'
+                    : 'text-zinc-600 dark:text-zinc-400'
+                }`}
+              >
+                همه
+              </button>
+              <button
+                type="button"
+                onClick={() => setCallFilter('missed')}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition-all ${
+                  callFilter === 'missed'
+                    ? 'bg-white dark:bg-[#2C2C2E] text-[#FF3B30] shadow-xs'
+                    : 'text-zinc-600 dark:text-zinc-400'
+                }`}
+              >
+                بی‌پاسخ
+              </button>
+            </div>
           </div>
         </div>
 
         {filteredCalls.length === 0 ? (
-          <div className="p-10 text-center space-y-2">
+          <div className="p-10 text-center space-y-3">
             <p className="text-sm font-medium text-zinc-800 dark:text-zinc-200">
-              تماس اخیری ثبت نشده است
+              {callFilter === 'missed' ? 'تماس بی‌پاسخی ثبت نشده است' : 'تماس اخیری ثبت نشده است'}
             </p>
             <p className="text-xs text-zinc-500 dark:text-zinc-400">
-              شماره یا کد دستوری (*#) را با انتخاب سیم ۱ یا سیم ۲ بگیرید.
+              پس از اتصال گوشی اندروید، تاریخچه تماس‌های اخیر به‌صورت خودکار بارگذاری می‌شود یا می‌توانید شماره یا کد دستوری (*#) بگیرید.
             </p>
+            {onSyncCalls && (
+              <button
+                type="button"
+                disabled={!androidOnline || syncingCalls}
+                onClick={onSyncCalls}
+                className="min-h-[42px] px-5 rounded-full bg-[#6D38FF] hover:bg-[#5B2BE0] disabled:opacity-50 text-white text-xs font-medium inline-flex items-center gap-1.5"
+              >
+                <RefreshCw className={`w-4 h-4 ${syncingCalls ? 'animate-spin' : ''}`} />
+                <span>{syncingCalls ? 'در حال دریافت تماس‌ها...' : 'بارگذاری تماس‌های اخیر از اندروید'}</span>
+              </button>
+            )}
           </div>
         ) : (
           <div className="divide-y divide-zinc-100 dark:divide-zinc-900">
             {filteredCalls.map((call) => {
               const isMissed = call.status === 'missed' || call.status === 'rejected';
               const callIsUssd = isUssdCode(call.number);
+              const contactMatch = !call.contactName && !callIsUssd
+                ? contacts.find((c) => samePhoneNumber(c.number, call.number))
+                : undefined;
+              const displayName = call.contactName || contactMatch?.name;
+              const displayTitle = displayName || call.number || 'شماره ناشناس';
               return (
                 <div
                   key={call.id}
@@ -608,10 +650,10 @@ export const CallsAndDialerView: React.FC<CallsAndDialerViewProps> = ({
                             : 'text-zinc-900 dark:text-white'
                         }`}
                       >
-                        {call.contactName || call.number}
+                        {displayTitle}
                       </div>
                       <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">
-                        {callIsUssd && (
+                        {(callIsUssd || displayName) && call.number && (
                           <>
                             <span dir="ltr" className="font-mono-tabular">
                               {call.number}
@@ -645,7 +687,7 @@ export const CallsAndDialerView: React.FC<CallsAndDialerViewProps> = ({
                   <div className="flex items-center gap-1 shrink-0">
                     <button
                       type="button"
-                      onClick={() => onDialNumber(call.number, call.contactName, call.simSlot || selectedSim)}
+                      onClick={() => onDialNumber(call.number, displayName, call.simSlot || selectedSim)}
                       className="min-h-[44px] min-w-[44px] rounded-full flex items-center justify-center text-[#34C759] hover:bg-[#34C759]/10"
                       aria-label="تماس مجدد"
                     >

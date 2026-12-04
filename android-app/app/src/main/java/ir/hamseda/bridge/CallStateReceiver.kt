@@ -3,6 +3,8 @@ package ir.hamseda.bridge
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import android.telephony.TelephonyManager
 import org.json.JSONObject
 import java.util.UUID
@@ -26,11 +28,11 @@ class CallStateReceiver : BroadcastReceiver() {
         if (!incomingNumber.isNullOrBlank()) {
             lastNumber = incomingNumber
         }
-        val number = lastNumber ?: return
 
         when (stateStr) {
             TelephonyManager.EXTRA_STATE_RINGING -> {
-                if (lastState == stateStr) return
+                val number = lastNumber ?: return
+                if (lastState == stateStr && currentCallId != null) return
                 lastState = stateStr
                 val callId = UUID.randomUUID().toString()
                 currentCallId = callId
@@ -53,14 +55,22 @@ class CallStateReceiver : BroadcastReceiver() {
             TelephonyManager.EXTRA_STATE_IDLE -> {
                 val prev = lastState
                 lastState = stateStr
-                val callId = currentCallId ?: return
-                val reason = if (prev == TelephonyManager.EXTRA_STATE_RINGING) "missed" else "ended"
-                BridgeForegroundService.sendEvent(context, "call:end", JSONObject().apply {
-                    put("callId", callId)
-                    put("reason", reason)
-                })
+                val callId = currentCallId
+                if (callId != null) {
+                    val reason = if (prev == TelephonyManager.EXTRA_STATE_RINGING) "missed" else "ended"
+                    BridgeForegroundService.sendEvent(context, "call:end", JSONObject().apply {
+                        put("callId", callId)
+                        put("reason", reason)
+                    })
+                }
                 currentCallId = null
                 lastNumber = null
+                // Refresh Android CallLog to iPhone shortly after call ends
+                Handler(Looper.getMainLooper()).postDelayed({
+                    if (BridgeConfig.isActive(context)) {
+                        BridgeForegroundService.requestSyncCalls(context)
+                    }
+                }, 1500L)
             }
         }
     }

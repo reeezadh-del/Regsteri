@@ -7,11 +7,14 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.annotation.SuppressLint
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
@@ -39,6 +42,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var openConnectivitySettingsButton: Button
     private lateinit var toggleButton: Button
     private lateinit var syncNowButton: Button
+    private lateinit var batteryOptButton: Button
     private lateinit var statusText: TextView
     private lateinit var logText: TextView
 
@@ -73,6 +77,7 @@ class MainActivity : AppCompatActivity() {
         openConnectivitySettingsButton = findViewById(R.id.btn_open_connectivity_settings)
         toggleButton = findViewById(R.id.btn_toggle_bridge)
         syncNowButton = findViewById(R.id.btn_sync_now)
+        batteryOptButton = findViewById(R.id.btn_battery_optimization)
         statusText = findViewById(R.id.txt_status)
         logText = findViewById(R.id.txt_logs)
 
@@ -81,6 +86,7 @@ class MainActivity : AppCompatActivity() {
 
         updateHotspotPanel()
         refreshButtonState()
+        refreshBatteryOptButton()
 
         codeInput.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
@@ -119,8 +125,12 @@ class MainActivity : AppCompatActivity() {
                 statusText.text = "ابتدا پل را متصل کنید، سپس همگام‌سازی را بزنید."
             } else {
                 BridgeForegroundService.requestSync(this, 100)
-                appendLog("درخواست همگام‌سازی مخاطبین و پیامک‌ها ارسال شد...")
+                appendLog("درخواست همگام‌سازی مخاطبین، پیامک‌ها و تماس‌ها ارسال شد...")
             }
+        }
+
+        batteryOptButton.setOnClickListener {
+            requestIgnoreBatteryOptimization()
         }
 
         toggleButton.setOnClickListener {
@@ -150,13 +160,49 @@ class MainActivity : AppCompatActivity() {
             IntentFilter(BridgeConfig.ACTION_STATUS),
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
+        if (BridgeConfig.isActive(this) && !BridgeForegroundService.isSocketConnected()) {
+            startBridgeService()
+        }
         updateHotspotPanel()
         refreshButtonState()
+        refreshBatteryOptButton()
     }
 
     override fun onStop() {
         unregisterReceiver(statusReceiver)
         super.onStop()
+    }
+
+    private fun isIgnoringBatteryOptimizations(): Boolean {
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
+        return pm.isIgnoringBatteryOptimizations(packageName)
+    }
+
+    private fun refreshBatteryOptButton() {
+        if (isIgnoringBatteryOptimizations()) {
+            batteryOptButton.visibility = View.GONE
+        } else {
+            batteryOptButton.visibility = View.VISIBLE
+        }
+    }
+
+    @SuppressLint("BatteryLife")
+    private fun requestIgnoreBatteryOptimization() {
+        if (isIgnoringBatteryOptimizations()) {
+            refreshBatteryOptButton()
+            return
+        }
+        try {
+            val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                data = Uri.parse("package:$packageName")
+            }
+            startActivity(intent)
+        } catch (_: Exception) {
+            try {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            } catch (_: Exception) {
+            }
+        }
     }
 
     private fun openWifiOrHotspotSettings() {

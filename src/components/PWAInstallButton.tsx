@@ -77,6 +77,10 @@ const IOSInstallGuideModal: React.FC<IOSInstallGuideModalProps> = ({
           </div>
         )}
 
+        <div className="rounded-2xl bg-[#6D38FF]/8 border border-[#6D38FF]/20 px-3.5 py-2.5 text-[11px] text-zinc-700 dark:text-zinc-300 leading-relaxed">
+          نکته مهم اتصال آفلاین: برای اینکه آیکون نصب‌شده روی آیفون به‌صورت آفلاین وصل شود، حتماً آدرس محلی نمایش‌داده‌شده در برنامه اندروید (مثل <span dir="ltr" className="font-mono-tabular font-semibold">http://192.168.43.1:8765</span>) را در سافاری باز کنید و سپس از همان صفحه <strong>Add to Home Screen</strong> را بزنید.
+        </div>
+
         <ol className="space-y-3 text-xs sm:text-sm text-zinc-700 dark:text-zinc-200">
           <li className="flex items-start gap-3 rounded-2xl bg-[#F2F2F7] dark:bg-zinc-900 p-3">
             <span className="w-7 h-7 rounded-full bg-[#6D38FF] text-white text-xs font-bold flex items-center justify-center shrink-0">

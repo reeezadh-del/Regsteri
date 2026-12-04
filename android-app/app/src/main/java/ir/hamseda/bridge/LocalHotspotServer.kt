@@ -108,18 +108,18 @@ class LocalHotspotServer(
     ) {
         private val writeLock = Any()
 
-        fun sendText(text: String) {
+        fun sendText(text: String): Boolean {
             val bytes = text.toByteArray(Charsets.UTF_8)
-            sendFrame(0x1, bytes)
+            return sendFrame(0x1, bytes)
         }
 
-        fun sendPong(payload: ByteArray) {
-            sendFrame(0xA, payload)
+        fun sendPong(payload: ByteArray): Boolean {
+            return sendFrame(0xA, payload)
         }
 
-        private fun sendFrame(opcode: Int, payload: ByteArray) {
+        private fun sendFrame(opcode: Int, payload: ByteArray): Boolean {
             synchronized(writeLock) {
-                try {
+                return try {
                     val header = ByteArrayOutputStream()
                     header.write(0x80 or opcode)
                     val len = payload.size
@@ -143,7 +143,13 @@ class LocalHotspotServer(
                         output.write(payload)
                     }
                     output.flush()
+                    true
                 } catch (_: Exception) {
+                    try {
+                        socket.close()
+                    } catch (_: Exception) {
+                    }
+                    false
                 }
             }
         }
@@ -270,8 +276,8 @@ class LocalHotspotServer(
             put("payload", payload)
         }.toString()
         for (client in clients) {
-            if (!client.socket.isClosed) {
-                client.sendText(serialized)
+            if (client.socket.isClosed || !client.sendText(serialized)) {
+                clients.remove(client)
             }
         }
     }
@@ -283,8 +289,10 @@ class LocalHotspotServer(
             put("payload", payload)
         }.toString()
         for (client in clients) {
-            if (client.role == targetRole && !client.socket.isClosed) {
-                client.sendText(serialized)
+            if (client.role == targetRole) {
+                if (client.socket.isClosed || !client.sendText(serialized)) {
+                    clients.remove(client)
+                }
             }
         }
     }
@@ -357,6 +365,15 @@ class LocalHotspotServer(
                     }
                     writeHttpJson(output, 200, json.toString())
                 }
+                method == "GET" && pathOnly == "/api/rooms/active" -> {
+                    val activeCode = BridgeConfig.getRoomCode(context)
+                    val room = getOrCreateRoom(activeCode)
+                    val res = JSONObject().apply {
+                        put("room", room.toJson())
+                        put("presence", computePresence(activeCode))
+                    }
+                    writeHttpJson(output, 200, res.toString())
+                }
                 method == "POST" && pathOnly == "/api/rooms" -> {
                     val reqJson = try {
                         if (bodyStr.isNotBlank()) JSONObject(bodyStr) else JSONObject()
@@ -364,7 +381,8 @@ class LocalHotspotServer(
                         JSONObject()
                     }
                     val reqCode = reqJson.optString("code", "").trim()
-                    val code = if (Regex("^\\d{6}$").matches(reqCode)) reqCode else generateCode()
+                    val hostCode = BridgeConfig.getRoomCode(context)
+                    val code = if (Regex("^\\d{6}$").matches(reqCode)) reqCode else hostCode
                     val room = getOrCreateRoom(code)
                     val res = JSONObject().apply {
                         put("room", room.toJson())
@@ -904,12 +922,65 @@ class LocalHotspotServer(
                     put("presence", presence)
                 })
             }
+            "calls:bulk_sync" -> {
+                val incoming = payload.optJSONArray("calls") ?: JSONArray()
+                val (callsJson, roomJson) = synchronized(room) {
+                    val existingIds = room.calls.map { it.optString("id") }.toHashSet()
+                    for (i in 0 until incoming.length()) {
+                        val item = incoming.optJSONObject(i) ?: continue
+                        val id = item.optString("id").ifBlank { "android-call-${UUID.randomUUID()}" }
+                        if (existingIds.contains(id)) continue
+                        val number = normalizePhone(item.optString("number")).ifBlank {
+                            item.optString("number").trim().ifBlank { "شماره ناشناس" }
+                        }
+                        val direction = when (item.optString("direction")) {
+                            "incoming", "outgoing", "missed" -> item.optString("direction")
+                            else -> "incoming"
+                        }
+                        val status = when (item.optString("status")) {
+                            "ringing", "active", "ended", "missed", "rejected" -> item.optString("status")
+                            else -> if (direction == "missed") "missed" else "ended"
+                        }
+                        existingIds.add(id)
+                        room.calls.add(JSONObject().apply {
+                            put("id", id)
+                            put("number", number)
+                            resolveContactName(room, number, item.optString("contactName"))?.let { put("contactName", it) }
+                            put("direction", direction)
+                            put("status", status)
+                            put("startedAt", item.optString("startedAt").ifBlank { nowIso() })
+                            put("durationSec", item.optInt("durationSec", 0).coerceAtLeast(0))
+                            parseSimSlot(item.opt("simSlot"))?.let { put("simSlot", it) }
+                        })
+                    }
+                    room.calls.sortByDescending { it.optString("startedAt") }
+                    if (room.calls.size > 250) {
+                        val trimmed = room.calls.take(250)
+                        room.calls.clear()
+                        room.calls.addAll(trimmed)
+                    }
+                    Pair(JSONArray(room.calls), room.toJson())
+                }
+                val presence = computePresence(code)
+                broadcast(code, "calls:bulk_synced", JSONObject().apply {
+                    put("calls", callsJson)
+                })
+                broadcast(code, "room:sync", JSONObject().apply {
+                    put("room", roomJson)
+                    put("presence", presence)
+                })
+            }
             "sync:request" -> {
                 val scope = payload.optString("scope", "all")
                 val limit = payload.optInt("limit", 80).coerceIn(20, 400)
                 sendToRole(code, "android", "sync:pull", JSONObject().apply {
                     put("scope", scope)
                     put("limit", limit)
+                })
+            }
+            "ping" -> {
+                sendToRole(code, role, "pong", JSONObject().apply {
+                    put("ts", System.currentTimeMillis())
                 })
             }
             "ussd:result" -> {
@@ -961,11 +1032,34 @@ class LocalHotspotServer(
     private fun serveStaticWebAsset(output: OutputStream, rawPath: String) {
         val clean = rawPath.trimStart('/').replace("..", "")
         val targetPath = if (clean.isEmpty()) "index.html" else clean
-        val assetStream = openWebAsset(targetPath) ?: openWebAsset("index.html")
-        if (assetStream != null) {
-            val resolvedName = if (openWebAssetExists(targetPath)) targetPath else "index.html"
-            val bytes = assetStream.use { it.readBytes() }
-            writeHttpBytes(output, 200, mimeTypeFor(resolvedName), bytes)
+        val directStream = openWebAsset(targetPath)
+        if (directStream != null) {
+            val bytes = directStream.use { it.readBytes() }
+            writeHttpBytes(output, 200, mimeTypeFor(targetPath), bytes)
+            return
+        }
+
+        val lower = targetPath.lowercase(Locale.US)
+        val isStaticFileRequest = lower.startsWith("assets/") ||
+            lower.endsWith(".js") ||
+            lower.endsWith(".mjs") ||
+            lower.endsWith(".css") ||
+            lower.endsWith(".png") ||
+            lower.endsWith(".svg") ||
+            lower.endsWith(".ico") ||
+            lower.endsWith(".webmanifest") ||
+            lower.endsWith(".json") ||
+            lower.endsWith(".woff2")
+
+        if (isStaticFileRequest) {
+            writeHttpJson(output, 404, """{"error":"Asset not found"}""")
+            return
+        }
+
+        val indexStream = openWebAsset("index.html")
+        if (indexStream != null) {
+            val bytes = indexStream.use { it.readBytes() }
+            writeHttpBytes(output, 200, mimeTypeFor("index.html"), bytes)
             return
         }
 

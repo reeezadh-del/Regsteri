@@ -54,7 +54,8 @@ export type CommandType =
   | 'answer_call'
   | 'end_call'
   | 'sync_contacts'
-  | 'sync_messages';
+  | 'sync_messages'
+  | 'sync_calls';
 export type CommandStatus = 'pending' | 'acked' | 'failed';
 
 export interface PendingCommand {

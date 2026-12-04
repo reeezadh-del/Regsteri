@@ -1,4 +1,5 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
+import {Capacitor} from '@capacitor/core';
 import type {
   BridgeContact,
   BridgeRoom,
@@ -11,12 +12,23 @@ import type {
   UssdResultPayload,
   WebRtcSignalPayload,
 } from '../types/bridge';
-import {isUssdCode, safeUuid} from '../utils/formatters';
+import {isUssdCode, normalizeDigits, safeUuid} from '../utils/formatters';
 
 const STORAGE_CODE_KEY = 'hamseda_room_code';
 const STORAGE_ROLE_KEY = 'hamseda_device_role';
 const STORAGE_NAME_KEY = 'hamseda_device_name';
 const STORAGE_SMS_SOUND_KEY = 'hamseda_sms_sound';
+const STORAGE_RELAY_URL_KEY = 'hamseda_relay_url';
+
+const OFFLINE_HOTSPOT_CANDIDATES = [
+  'http://192.168.43.1:8765',
+  'http://192.168.137.1:8765',
+  'http://192.168.49.1:8765',
+  'http://172.20.10.2:8765',
+  'http://172.20.10.3:8765',
+  'http://172.20.10.4:8765',
+  'http://172.20.10.5:8765',
+];
 
 export interface IncomingSmsAlert {
   id: string;
@@ -27,13 +39,94 @@ export interface IncomingSmsAlert {
   timestamp: string;
 }
 
+export function isCapacitorNativeApp(): boolean {
+  if (typeof window === 'undefined') return false;
+  return Capacitor.isNativePlatform() || !window.location.protocol.startsWith('http');
+}
+
+export function parseServerInput(rawInput: string): {baseUrl: string; code?: string} | null {
+  const converted = normalizeDigits(rawInput).trim();
+  if (!converted) return null;
+  const withScheme = /^https?:\/\//i.test(converted) ? converted : `http://${converted}`;
+  try {
+    const parsed = new URL(withScheme);
+    if (!parsed.hostname) return null;
+    if (!parsed.port && !/^https?:/i.test(converted)) {
+      parsed.port = '8765';
+    } else if (!parsed.port && parsed.protocol === 'http:' && /^(192\.168\.|172\.|10\.)/.test(parsed.hostname)) {
+      parsed.port = '8765';
+    }
+    const baseUrl = `${parsed.protocol}//${parsed.host}`.replace(/\/+$/, '');
+    const codeParam = parsed.searchParams.get('code')?.trim();
+    const extractedCode = codeParam && /^\d{6}$/.test(codeParam) ? codeParam : undefined;
+    return {baseUrl, code: extractedCode};
+  } catch {
+    return null;
+  }
+}
+
+async function probeSingleOfflineEndpoint(
+  baseUrl: string,
+  timeoutMs = 1800
+): Promise<{baseUrl: string; room?: BridgeRoom; presence?: RoomPresence}> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const activeRes = await fetch(`${baseUrl}/api/rooms/active`, {
+      signal: controller.signal,
+    });
+    if (activeRes.ok) {
+      const data = (await activeRes.json()) as {room?: BridgeRoom; presence?: RoomPresence};
+      if (data.room?.code) {
+        return {baseUrl, room: data.room, presence: data.presence};
+      }
+    }
+    const healthRes = await fetch(`${baseUrl}/api/health`, {
+      signal: controller.signal,
+    });
+    if (healthRes.ok) {
+      return {baseUrl};
+    }
+    throw new Error('Not reachable');
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function discoverFirstOfflineHost(
+  preferredUrls: string[]
+): Promise<{baseUrl: string; room?: BridgeRoom; presence?: RoomPresence} | null> {
+  const unique = Array.from(new Set(preferredUrls.filter(Boolean)));
+  if (unique.length === 0) return null;
+  try {
+    return await Promise.any(unique.map((url) => probeSingleOfflineEndpoint(url)));
+  } catch {
+    return null;
+  }
+}
+
 function detectInitialRelayUrl(): string {
   if (typeof window === 'undefined') return '';
-  return window.location.origin;
+  if (!isCapacitorNativeApp()) {
+    return window.location.origin;
+  }
+  const params = new URLSearchParams(window.location.search);
+  const queryServer = params.get('server');
+  if (queryServer) {
+    const parsed = parseServerInput(queryServer);
+    if (parsed) {
+      localStorage.setItem(STORAGE_RELAY_URL_KEY, parsed.baseUrl);
+      return parsed.baseUrl;
+    }
+  }
+  const saved = localStorage.getItem(STORAGE_RELAY_URL_KEY);
+  if (saved) return saved;
+  return 'http://192.168.43.1:8765';
 }
 
 function detectDefaultRole(): DeviceRole {
   if (typeof navigator === 'undefined') return 'iphone';
+  if (isCapacitorNativeApp() && Capacitor.getPlatform() === 'ios') return 'iphone';
   const ua = navigator.userAgent.toLowerCase();
   if (/android/.test(ua)) return 'android';
   return 'iphone';
@@ -54,7 +147,9 @@ function detectDefaultDeviceName(role: DeviceRole): string {
 }
 
 export function useBridgeSocket() {
-  const [relayBaseUrl] = useState<string>(() => detectInitialRelayUrl());
+  const isNativeApp = isCapacitorNativeApp();
+  const [relayBaseUrl, setRelayBaseUrlState] = useState<string>(() => detectInitialRelayUrl());
+  const [isDiscoveringHost, setIsDiscoveringHost] = useState(false);
 
   const [roomCode, setRoomCode] = useState<string>(() => {
     const params = new URLSearchParams(window.location.search);
@@ -101,6 +196,7 @@ export function useBridgeSocket() {
   const [lastUssdResult, setLastUssdResult] = useState<UssdResultPayload | null>(null);
   const [syncingContacts, setSyncingContacts] = useState(false);
   const [syncingMessages, setSyncingMessages] = useState(false);
+  const [syncingCalls, setSyncingCalls] = useState(false);
   const [hasMoreAndroidMessages, setHasMoreAndroidMessages] = useState(true);
   const [smsSyncLimit, setSmsSyncLimit] = useState(80);
   const [incomingSmsAlert, setIncomingSmsAlert] = useState<IncomingSmsAlert | null>(null);
@@ -446,9 +542,58 @@ export function useBridgeSocket() {
     setMicMuted(next);
   }, [micMuted]);
 
-  // Initialize room code if empty
+  // Initialize room code if empty (auto-discover active Android room & host IP on Hotspot)
   useEffect(() => {
     let active = true;
+    async function resolveRoomFromBase(baseUrl: string): Promise<boolean> {
+      if (roomCode && /^\d{6}$/.test(roomCode)) {
+        const check = await fetch(`${baseUrl}/api/rooms/${roomCode}`);
+        if (check.ok) {
+          const data = (await check.json()) as {room: BridgeRoom; presence: RoomPresence};
+          if (active) {
+            setRoom(data.room);
+            setPresence(data.presence);
+            setIsInitializing(false);
+          }
+          return true;
+        }
+      }
+
+      // Query Android host's active room (solves iOS Home Screen & Capacitor initial pairing)
+      try {
+        const activeRes = await fetch(`${baseUrl}/api/rooms/active`);
+        if (activeRes.ok) {
+          const data = (await activeRes.json()) as {room: BridgeRoom; presence: RoomPresence};
+          if (active && data.room?.code) {
+            localStorage.setItem(STORAGE_CODE_KEY, data.room.code);
+            setRoomCode(data.room.code);
+            setRoom(data.room);
+            setPresence(data.presence);
+            setIsInitializing(false);
+            return true;
+          }
+        }
+      } catch {
+        // Endpoint unavailable; fallback to POST /api/rooms
+      }
+
+      const res = await fetch(`${baseUrl}/api/rooms`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(roomCode && /^\d{6}$/.test(roomCode) ? {code: roomCode} : {}),
+      });
+      if (!res.ok) throw new Error('خطا در ایجاد اتاق اتصال');
+      const data = (await res.json()) as {room: BridgeRoom; presence: RoomPresence};
+      if (active) {
+        localStorage.setItem(STORAGE_CODE_KEY, data.room.code);
+        setRoomCode(data.room.code);
+        setRoom(data.room);
+        setPresence(data.presence);
+        setIsInitializing(false);
+      }
+      return true;
+    }
+
     async function ensureRoom() {
       if (!relayBaseUrl) {
         if (active) {
@@ -460,35 +605,38 @@ export function useBridgeSocket() {
       setIsInitializing(true);
       setErrorMsg(null);
       try {
-        if (roomCode && /^\d{6}$/.test(roomCode)) {
-          const check = await fetch(`${relayBaseUrl}/api/rooms/${roomCode}`);
-          if (check.ok) {
-            const data = (await check.json()) as {room: BridgeRoom; presence: RoomPresence};
-            if (active) {
-              setRoom(data.room);
-              setPresence(data.presence);
+        await resolveRoomFromBase(relayBaseUrl);
+      } catch {
+        if (isNativeApp) {
+          const discovered = await discoverFirstOfflineHost([
+            relayBaseUrl,
+            ...OFFLINE_HOTSPOT_CANDIDATES,
+          ]);
+          if (discovered && active) {
+            localStorage.setItem(STORAGE_RELAY_URL_KEY, discovered.baseUrl);
+            setRelayBaseUrlState(discovered.baseUrl);
+            if (discovered.room?.code) {
+              localStorage.setItem(STORAGE_CODE_KEY, discovered.room.code);
+              setRoomCode(discovered.room.code);
+              setRoom(discovered.room);
+              if (discovered.presence) setPresence(discovered.presence);
               setIsInitializing(false);
+              return;
             }
-            return;
+            try {
+              await resolveRoomFromBase(discovered.baseUrl);
+              return;
+            } catch {
+              // Fall through to error message
+            }
           }
         }
-        const res = await fetch(`${relayBaseUrl}/api/rooms`, {
-          method: 'POST',
-          headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify(roomCode && /^\d{6}$/.test(roomCode) ? {code: roomCode} : {}),
-        });
-        if (!res.ok) throw new Error('خطا در ایجاد اتاق اتصال');
-        const data = (await res.json()) as {room: BridgeRoom; presence: RoomPresence};
         if (active) {
-          localStorage.setItem(STORAGE_CODE_KEY, data.room.code);
-          setRoomCode(data.room.code);
-          setRoom(data.room);
-          setPresence(data.presence);
-          setIsInitializing(false);
-        }
-      } catch {
-        if (active) {
-          setErrorMsg('امکان اتصال محلی وای‌فای / هات‌اسپات وجود ندارد. مطمئن شوید سرویس هم‌صدا روی اندروید فعال است و هر دو گوشی به یک هات‌اسپات یا وای‌فای وصل هستند.');
+          setErrorMsg(
+            isNativeApp
+              ? 'سرور آفلاین اندروید پیدا نشد. هات‌اسپات را روشن کنید یا آدرس IP نمایش‌داده‌شده در برنامه اندروید را در تنظیمات اتصال وارد کنید.'
+              : 'امکان اتصال محلی وای‌فای / هات‌اسپات وجود ندارد. مطمئن شوید سرویس هم‌صدا روی اندروید فعال است و هر دو گوشی به یک هات‌اسپات یا وای‌فای وصل هستند.'
+          );
           setIsInitializing(false);
         }
       }
@@ -497,15 +645,55 @@ export function useBridgeSocket() {
     return () => {
       active = false;
     };
-  }, [roomCode, relayBaseUrl]);
+  }, [roomCode, relayBaseUrl, isNativeApp]);
 
-  // Connect WebSocket when roomCode, role, deviceName, or relayBaseUrl changes
+  // Connect WebSocket with heartbeat and immediate iOS PWA foreground resume reconnect
   useEffect(() => {
     if (!roomCode || !/^\d{6}$/.test(roomCode) || !relayBaseUrl) return;
     let disposed = false;
+    let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+    let pongTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const clearHeartbeat = () => {
+      if (heartbeatTimer) {
+        clearInterval(heartbeatTimer);
+        heartbeatTimer = null;
+      }
+      if (pongTimeoutTimer) {
+        clearTimeout(pongTimeoutTimer);
+        pongTimeoutTimer = null;
+      }
+    };
+
+    const scheduleReconnect = () => {
+      if (disposed || reconnectTimerRef.current) return;
+      const delay = Math.min(8000, 800 * Math.pow(2, reconnectAttemptRef.current));
+      reconnectAttemptRef.current += 1;
+      reconnectTimerRef.current = setTimeout(() => {
+        reconnectTimerRef.current = null;
+        connect();
+      }, delay);
+    };
 
     const connect = () => {
       if (disposed) return;
+      if (reconnectTimerRef.current) {
+        clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
+      if (wsRef.current) {
+        wsRef.current.onopen = null;
+        wsRef.current.onmessage = null;
+        wsRef.current.onclose = null;
+        wsRef.current.onerror = null;
+        try {
+          wsRef.current.close();
+        } catch {
+          // Ignore close errors
+        }
+        wsRef.current = null;
+      }
+
       const wsBase = relayBaseUrl.replace(/^http/i, 'ws');
       const wsUrl = `${wsBase}/ws?code=${encodeURIComponent(roomCode)}&role=${encodeURIComponent(role)}&name=${encodeURIComponent(deviceName)}`;
       const ws = new WebSocket(wsUrl);
@@ -524,6 +712,29 @@ export function useBridgeSocket() {
             ws.send(JSON.stringify(queued));
           }
         }
+
+        // Start client heartbeat ping so dead sockets on iOS sleep are detected quickly
+        clearHeartbeat();
+        heartbeatTimer = setInterval(() => {
+          if (ws.readyState !== WebSocket.OPEN) return;
+          try {
+            ws.send(JSON.stringify({event: 'ping', payload: {ts: Date.now()}}));
+            if (pongTimeoutTimer) clearTimeout(pongTimeoutTimer);
+            pongTimeoutTimer = setTimeout(() => {
+              if (!disposed && wsRef.current === ws) {
+                setWsConnected(false);
+                try {
+                  ws.close();
+                } catch {
+                  // Ignore
+                }
+                scheduleReconnect();
+              }
+            }, 8000);
+          } catch {
+            scheduleReconnect();
+          }
+        }, 15000);
 
         // Send Android battery telemetry if supported
         if (role === 'android' && 'getBattery' in navigator) {
@@ -545,6 +756,10 @@ export function useBridgeSocket() {
       };
 
       ws.onmessage = (evt) => {
+        if (pongTimeoutTimer) {
+          clearTimeout(pongTimeoutTimer);
+          pongTimeoutTimer = null;
+        }
         let msg: {event?: string; payload?: unknown};
         try {
           msg = JSON.parse(evt.data as string) as {event?: string; payload?: unknown};
@@ -553,6 +768,7 @@ export function useBridgeSocket() {
         }
 
         const {event, payload} = msg;
+        if (event === 'pong') return;
 
         if (event === 'room:sync') {
           const data = payload as {room: BridgeRoom; presence: RoomPresence};
@@ -683,6 +899,10 @@ export function useBridgeSocket() {
           setSyncingMessages(false);
           setHasMoreAndroidMessages(Boolean(data.hasMore));
           setRoom((prev) => (prev ? {...prev, messages: data.messages} : prev));
+        } else if (event === 'calls:bulk_synced') {
+          const data = payload as {calls: CallRecord[]};
+          setSyncingCalls(false);
+          setRoom((prev) => (prev ? {...prev, calls: data.calls} : prev));
         } else if (event === 'ussd:result') {
           setLastUssdResult(payload as UssdResultPayload);
         } else if (event === 'webrtc:signal') {
@@ -692,17 +912,61 @@ export function useBridgeSocket() {
 
       ws.onclose = () => {
         if (disposed) return;
+        clearHeartbeat();
         setWsConnected(false);
-        const delay = Math.min(10000, 1000 * Math.pow(2, reconnectAttemptRef.current));
-        reconnectAttemptRef.current += 1;
-        reconnectTimerRef.current = setTimeout(connect, delay);
+        scheduleReconnect();
+      };
+
+      ws.onerror = () => {
+        if (disposed) return;
+        setWsConnected(false);
       };
     };
 
+    const handleResumeOrOnline = () => {
+      if (disposed || document.hidden) return;
+      reconnectAttemptRef.current = 0;
+      const ws = wsRef.current;
+      if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
+        connect();
+      } else if (ws.readyState === WebSocket.OPEN) {
+        try {
+          ws.send(JSON.stringify({event: 'ping', payload: {ts: Date.now()}}));
+          if (pongTimeoutTimer) clearTimeout(pongTimeoutTimer);
+          pongTimeoutTimer = setTimeout(() => {
+            if (!disposed && wsRef.current === ws) {
+              setWsConnected(false);
+              connect();
+            }
+          }, 3500);
+        } catch {
+          connect();
+        }
+        void fetch(`${relayBaseUrl}/api/rooms/${encodeURIComponent(roomCode)}`)
+          .then((res) => (res.ok ? res.json() : null))
+          .then((data: {room?: BridgeRoom; presence?: RoomPresence} | null) => {
+            if (!disposed && data?.room && data?.presence) {
+              setRoom(data.room);
+              setPresence(data.presence);
+            }
+          })
+          .catch(() => {});
+      }
+    };
+
     connect();
+    document.addEventListener('visibilitychange', handleResumeOrOnline);
+    window.addEventListener('pageshow', handleResumeOrOnline);
+    window.addEventListener('focus', handleResumeOrOnline);
+    window.addEventListener('online', handleResumeOrOnline);
 
     return () => {
       disposed = true;
+      document.removeEventListener('visibilitychange', handleResumeOrOnline);
+      window.removeEventListener('pageshow', handleResumeOrOnline);
+      window.removeEventListener('focus', handleResumeOrOnline);
+      window.removeEventListener('online', handleResumeOrOnline);
+      clearHeartbeat();
       if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
       if (wsRef.current) {
         wsRef.current.close();
@@ -887,6 +1151,15 @@ export function useBridgeSocket() {
     [sendEvent, smsSyncLimit]
   );
 
+  const requestSyncCalls = useCallback(() => {
+    setSyncingCalls(true);
+    sendEvent('sync:request', {scope: 'calls', limit: 100});
+    if (syncTimeoutRef.current) clearTimeout(syncTimeoutRef.current);
+    syncTimeoutRef.current = setTimeout(() => {
+      setSyncingCalls(false);
+    }, 10000);
+  }, [sendEvent]);
+
   const clearUssdResult = useCallback(() => {
     setLastUssdResult(null);
   }, []);
@@ -905,8 +1178,54 @@ export function useBridgeSocket() {
     );
   }, [presentIncomingSmsNotification]);
 
+  const setRelayServerUrl = useCallback(async (rawInput: string): Promise<boolean> => {
+    const parsed = parseServerInput(rawInput);
+    if (!parsed) return false;
+    try {
+      const probe = await probeSingleOfflineEndpoint(parsed.baseUrl, 3000);
+      localStorage.setItem(STORAGE_RELAY_URL_KEY, probe.baseUrl);
+      setRelayBaseUrlState(probe.baseUrl);
+      setErrorMsg(null);
+      const nextCode = parsed.code || probe.room?.code;
+      if (nextCode && /^\d{6}$/.test(nextCode)) {
+        localStorage.setItem(STORAGE_CODE_KEY, nextCode);
+        setRoomCode(nextCode);
+      }
+      if (probe.room) setRoom(probe.room);
+      if (probe.presence) setPresence(probe.presence);
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  const discoverOfflineHost = useCallback(async (): Promise<boolean> => {
+    setIsDiscoveringHost(true);
+    try {
+      const found = await discoverFirstOfflineHost([
+        relayBaseUrl,
+        ...OFFLINE_HOTSPOT_CANDIDATES,
+      ]);
+      if (!found) return false;
+      localStorage.setItem(STORAGE_RELAY_URL_KEY, found.baseUrl);
+      setRelayBaseUrlState(found.baseUrl);
+      setErrorMsg(null);
+      if (found.room?.code) {
+        localStorage.setItem(STORAGE_CODE_KEY, found.room.code);
+        setRoomCode(found.room.code);
+        setRoom(found.room);
+      }
+      if (found.presence) setPresence(found.presence);
+      return true;
+    } finally {
+      setIsDiscoveringHost(false);
+    }
+  }, [relayBaseUrl]);
+
   return {
     relayBaseUrl,
+    isNativeApp,
+    isDiscoveringHost,
     roomCode,
     role,
     deviceName,
@@ -921,6 +1240,7 @@ export function useBridgeSocket() {
     lastUssdResult,
     syncingContacts,
     syncingMessages,
+    syncingCalls,
     hasMoreAndroidMessages,
     incomingSmsAlert,
     soundAlertsEnabled,
@@ -928,6 +1248,8 @@ export function useBridgeSocket() {
     setDeviceName,
     joinRoomCode,
     createNewRoom,
+    setRelayServerUrl,
+    discoverOfflineHost,
     sendSms,
     ingestAndroidSms,
     markThreadRead,
@@ -942,6 +1264,7 @@ export function useBridgeSocket() {
     sendTelemetry,
     requestSyncContacts,
     requestSyncMessages,
+    requestSyncCalls,
     clearUssdResult,
     toggleMicMute,
     dismissIncomingSmsAlert,

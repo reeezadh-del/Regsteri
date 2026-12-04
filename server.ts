@@ -706,14 +706,78 @@ async function startServer(): Promise<void> {
           hasMore: Boolean(payload.hasMore),
         });
         broadcast(code, 'room:sync', {room: activeRoom, presence: computePresence(code)});
+      } else if (event === 'calls:bulk_sync') {
+        const incoming = Array.isArray(payload.calls) ? payload.calls : [];
+        const existingIds = new Set(activeRoom.calls.map((c) => c.id));
+        for (const rawItem of incoming) {
+          if (!rawItem || typeof rawItem !== 'object') continue;
+          const item = rawItem as Record<string, unknown>;
+          const id =
+            typeof item.id === 'string' && item.id
+              ? item.id
+              : `android-call-${crypto.randomUUID()}`;
+          if (existingIds.has(id)) continue;
+          const rawNumber = String(item.number || '').trim();
+          const number = normalizePhone(rawNumber) || rawNumber || 'شماره ناشناس';
+          const direction =
+            item.direction === 'outgoing' || item.direction === 'missed'
+              ? item.direction
+              : 'incoming';
+          const status =
+            item.status === 'ringing' ||
+            item.status === 'active' ||
+            item.status === 'missed' ||
+            item.status === 'rejected'
+              ? item.status
+              : direction === 'missed'
+                ? 'missed'
+                : 'ended';
+          const startedAt =
+            typeof item.startedAt === 'string' && !Number.isNaN(Date.parse(item.startedAt))
+              ? new Date(item.startedAt).toISOString()
+              : new Date().toISOString();
+          const durationSec =
+            typeof item.durationSec === 'number' && Number.isFinite(item.durationSec)
+              ? Math.max(0, Math.round(item.durationSec))
+              : 0;
+          existingIds.add(id);
+          activeRoom.calls.push({
+            id,
+            number,
+            contactName: resolveContactName(
+              activeRoom,
+              number,
+              typeof item.contactName === 'string' ? item.contactName : undefined
+            ),
+            direction,
+            status,
+            startedAt,
+            durationSec,
+            simSlot: parseSimSlot(item.simSlot),
+          });
+        }
+        activeRoom.calls.sort(
+          (a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime()
+        );
+        if (activeRoom.calls.length > 250) {
+          activeRoom.calls = activeRoom.calls.slice(0, 250);
+        }
+        activeRoom.androidDevice.lastSeenAt = new Date().toISOString();
+        schedulePersist();
+        broadcast(code, 'calls:bulk_synced', {calls: activeRoom.calls});
+        broadcast(code, 'room:sync', {room: activeRoom, presence: computePresence(code)});
       } else if (event === 'sync:request') {
         const scope =
-          payload.scope === 'contacts' || payload.scope === 'messages' ? payload.scope : 'all';
+          payload.scope === 'contacts' || payload.scope === 'messages' || payload.scope === 'calls'
+            ? payload.scope
+            : 'all';
         const limit =
           typeof payload.limit === 'number' && Number.isFinite(payload.limit)
             ? Math.max(20, Math.min(400, Math.round(payload.limit)))
             : 80;
         sendToRole(code, 'android', 'sync:pull', {scope, limit});
+      } else if (event === 'ping') {
+        ws.send(JSON.stringify({event: 'pong', payload: {ts: Date.now()}}));
       } else if (event === 'ussd:result') {
         const ussdCode = normalizeDialTarget(String(payload.code || ''));
         const simSlot: SimSlot = parseSimSlot(payload.simSlot) || 1;

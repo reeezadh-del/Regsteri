@@ -2,6 +2,7 @@ package ir.hamseda.bridge
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -12,11 +13,15 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
+import android.provider.CallLog
 import android.provider.ContactsContract
 import android.provider.Telephony
 import android.telecom.PhoneAccountHandle
@@ -43,6 +48,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -58,8 +64,14 @@ class BridgeForegroundService : Service() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val syncExecutor = Executors.newSingleThreadExecutor()
+    private val reconnectRunnable = Runnable {
+        if (shouldRun) connectSocket()
+    }
+
     private var localHotspotServer: LocalHotspotServer? = null
     private var webSocket: WebSocket? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
     private var isConnected = false
     private var shouldRun = true
     private var activeCallId: String? = null
@@ -68,6 +80,7 @@ class BridgeForegroundService : Service() {
     companion object {
         private const val CHANNEL_ID = "hamseda_bridge_channel"
         private const val NOTIF_ID = 101
+        private val pendingEvents = ConcurrentLinkedQueue<Pair<String, JSONObject>>()
 
         @Volatile
         private var instance: BridgeForegroundService? = null
@@ -80,32 +93,45 @@ class BridgeForegroundService : Service() {
             if (svc != null && svc.isConnected && ws != null) {
                 svc.syncContactsToServer(ws)
                 svc.syncMessagesToServer(ws, limit)
+                svc.syncCallsToServer(ws, 100)
             } else {
-                val intent = Intent(context, BridgeForegroundService::class.java)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    context.startForegroundService(intent)
-                } else {
-                    context.startService(intent)
-                }
+                startServiceCompat(context)
+            }
+        }
+
+        fun requestSyncCalls(context: Context, limit: Int = 100) {
+            val svc = instance
+            val ws = svc?.webSocket
+            if (svc != null && svc.isConnected && ws != null) {
+                svc.syncCallsToServer(ws, limit)
             }
         }
 
         fun sendEvent(context: Context, event: String, payload: JSONObject) {
             val svc = instance
-            if (svc != null && svc.isConnected && svc.webSocket != null) {
+            val ws = svc?.webSocket
+            if (svc != null && svc.isConnected && ws != null) {
                 val frame = JSONObject().apply {
                     put("event", event)
                     put("payload", payload)
                 }
-                svc.webSocket?.send(frame.toString())
+                ws.send(frame.toString())
                 svc.emitStatus(true, "رویداد ارسال شد: $event")
             } else {
-                val intent = Intent(context, BridgeForegroundService::class.java)
+                pendingEvents.offer(Pair(event, payload))
+                startServiceCompat(context)
+            }
+        }
+
+        private fun startServiceCompat(context: Context) {
+            val intent = Intent(context, BridgeForegroundService::class.java)
+            try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     context.startForegroundService(intent)
                 } else {
                     context.startService(intent)
                 }
+            } catch (_: Exception) {
             }
         }
     }
@@ -114,12 +140,14 @@ class BridgeForegroundService : Service() {
         super.onCreate()
         instance = this
         createNotificationChannel()
+        acquireBackgroundLocks()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         shouldRun = true
         reconnectDelayMs = 4000L
-        val notif = buildNotification("در حال برقراری ارتباط با آیفون...")
+        acquireBackgroundLocks()
+        val notif = buildNotification("فعال در پس‌زمینه · در حال آماده سازی اتصال...")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {
@@ -129,14 +157,30 @@ class BridgeForegroundService : Service() {
         return START_STICKY
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (BridgeConfig.isActive(this)) {
+            val restartIntent = Intent(applicationContext, BridgeForegroundService::class.java)
+            val flags = PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE
+            val pendingIntent = PendingIntent.getService(applicationContext, 202, restartIntent, flags)
+            val alarmManager = getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+            alarmManager?.set(
+                AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                SystemClock.elapsedRealtime() + 1200L,
+                pendingIntent
+            )
+        }
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
         shouldRun = false
-        mainHandler.removeCallbacksAndMessages(null)
+        mainHandler.removeCallbacks(reconnectRunnable)
         syncExecutor.shutdownNow()
         webSocket?.close(1000, "Stopped")
         webSocket = null
         localHotspotServer?.stop()
         localHotspotServer = null
+        releaseBackgroundLocks()
         isConnected = false
         instance = null
         emitStatus(false, "سرویس پل متوقف شد")
@@ -144,6 +188,53 @@ class BridgeForegroundService : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun acquireBackgroundLocks() {
+        try {
+            if (wakeLock == null) {
+                val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+                wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "HamSeda::BridgeWakeLock")?.apply {
+                    setReferenceCounted(false)
+                }
+            }
+            if (wakeLock?.isHeld == false) {
+                wakeLock?.acquire()
+            }
+        } catch (_: Exception) {
+        }
+
+        try {
+            if (wifiLock == null) {
+                val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                @Suppress("DEPRECATION")
+                wifiLock = wm?.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "HamSeda::WifiLock")?.apply {
+                    setReferenceCounted(false)
+                }
+            }
+            if (wifiLock?.isHeld == false) {
+                wifiLock?.acquire()
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun releaseBackgroundLocks() {
+        try {
+            if (wakeLock?.isHeld == true) {
+                wakeLock?.release()
+            }
+        } catch (_: Exception) {
+        }
+        wakeLock = null
+
+        try {
+            if (wifiLock?.isHeld == true) {
+                wifiLock?.release()
+            }
+        } catch (_: Exception) {
+        }
+        wifiLock = null
+    }
 
     private fun connectSocket() {
         val code = BridgeConfig.getRoomCode(this)
@@ -210,11 +301,23 @@ class BridgeForegroundService : Service() {
             override fun onOpen(ws: WebSocket, response: Response) {
                 isConnected = true
                 reconnectDelayMs = 4000L
-                updateNotification("فعال (وای‌فای / هات‌اسپات) · کد $code")
+                updateNotification("فعال در پس‌زمینه (وای‌فای / هات‌اسپات) · کد $code")
                 emitStatus(true, "سرور آفلاین متصل شد (کد $code)")
+
+                // Flush any SMS/Call events captured while reconnecting
+                while (true) {
+                    val queued = pendingEvents.poll() ?: break
+                    val frame = JSONObject().apply {
+                        put("event", queued.first)
+                        put("payload", queued.second)
+                    }
+                    ws.send(frame.toString())
+                }
+
                 sendTelemetry(ws)
                 syncContactsToServer(ws)
                 syncMessagesToServer(ws, 80)
+                syncCallsToServer(ws, 100)
             }
 
             override fun onMessage(ws: WebSocket, text: String) {
@@ -241,10 +344,8 @@ class BridgeForegroundService : Service() {
         if (!shouldRun) return
         val delay = customDelayMs ?: reconnectDelayMs
         reconnectDelayMs = (reconnectDelayMs * 2).coerceAtMost(20000L)
-        mainHandler.removeCallbacksAndMessages(null)
-        mainHandler.postDelayed({
-            if (shouldRun) connectSocket()
-        }, delay)
+        mainHandler.removeCallbacks(reconnectRunnable)
+        mainHandler.postDelayed(reconnectRunnable, delay)
     }
 
     @SuppressLint("MissingPermission")
@@ -260,19 +361,97 @@ class BridgeForegroundService : Service() {
         }
     }
 
+    private fun buildSubIdToSlotMap(): Map<Int, Int> {
+        val map = HashMap<Int, Int>()
+        for (info in getActiveSimInfos()) {
+            map[info.subscriptionId] = (info.simSlotIndex + 1).coerceIn(1, 2)
+        }
+        return map
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun buildPhoneAccountIdToSlotMap(): Map<String, Int> {
+        val map = HashMap<String, Int>()
+        if (ActivityCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) {
+            return map
+        }
+        try {
+            val telecom = getSystemService(Context.TELECOM_SERVICE) as? TelecomManager ?: return map
+            val handles = telecom.callCapablePhoneAccounts
+            val tm = getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+            val subMap = buildSubIdToSlotMap()
+            handles.forEachIndexed { index, handle ->
+                var slot: Int? = null
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && tm != null) {
+                    try {
+                        val subId = tm.getSubscriptionId(handle)
+                        slot = subMap[subId]
+                    } catch (_: Exception) {
+                    }
+                }
+                if (slot == null) {
+                    for ((subId, s) in subMap) {
+                        if (handle.id == subId.toString() || handle.id.contains(subId.toString())) {
+                            slot = s
+                            break
+                        }
+                    }
+                }
+                map[handle.id] = slot ?: (index + 1).coerceIn(1, 2)
+            }
+        } catch (_: Exception) {
+        }
+        return map
+    }
+
+    private fun buildLocalContactsLookupMap(): Map<String, String> {
+        val lookup = HashMap<String, String>()
+        if (ActivityCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+            return lookup
+        }
+        try {
+            contentResolver.query(
+                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                arrayOf(
+                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                    ContactsContract.CommonDataKinds.Phone.NUMBER
+                ),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                val nameIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+                val numIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+                while (cursor.moveToNext()) {
+                    val name = if (nameIdx >= 0) cursor.getString(nameIdx)?.trim() else null
+                    val rawNum = if (numIdx >= 0) cursor.getString(numIdx)?.trim() else null
+                    if (name.isNullOrEmpty() || rawNum.isNullOrEmpty()) continue
+                    val clean = rawNum.replace(Regex("[^\\d+]"), "")
+                    if (clean.isEmpty()) continue
+                    lookup.putIfAbsent(clean, name)
+                    if (clean.length >= 9) {
+                        lookup.putIfAbsent(clean.takeLast(9), name)
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return lookup
+    }
+
+    private fun resolveNameFast(lookup: Map<String, String>, number: String, cachedName: String? = null): String? {
+        if (!cachedName.isNullOrBlank()) return cachedName.trim()
+        val clean = number.replace(Regex("[^\\d+]"), "")
+        if (clean.isEmpty()) return null
+        return lookup[clean] ?: if (clean.length >= 9) lookup[clean.takeLast(9)] else null
+    }
+
     private fun getSubscriptionIdForSlot(simSlot: Int): Int? {
         val subs = getActiveSimInfos()
         if (subs.isEmpty()) return null
         val targetIndex = (simSlot - 1).coerceIn(0, 1)
         val exact = subs.firstOrNull { it.simSlotIndex == targetIndex }
         return exact?.subscriptionId ?: subs.firstOrNull()?.subscriptionId
-    }
-
-    private fun getSlotForSubscriptionId(subId: Int): Int? {
-        if (subId <= 0) return null
-        val subs = getActiveSimInfos()
-        val match = subs.firstOrNull { it.subscriptionId == subId } ?: return null
-        return (match.simSlotIndex + 1).coerceIn(1, 2)
     }
 
     @SuppressLint("MissingPermission")
@@ -407,6 +586,8 @@ class BridgeForegroundService : Service() {
                 val isoFmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
                     timeZone = TimeZone.getTimeZone("UTC")
                 }
+                val subSlotMap = buildSubIdToSlotMap()
+                val contactLookup = buildLocalContactsLookupMap()
                 val arr = JSONArray()
                 var hasMore = false
 
@@ -448,7 +629,7 @@ class BridgeForegroundService : Service() {
                         val type = if (typeIdx >= 0) cursor.getInt(typeIdx) else Telephony.Sms.MESSAGE_TYPE_INBOX
                         val isRead = if (readIdx >= 0) cursor.getInt(readIdx) == 1 else true
                         val subId = if (subIdx >= 0) cursor.getInt(subIdx) else -1
-                        val simSlot = getSlotForSubscriptionId(subId)
+                        val simSlot = subSlotMap[subId]
 
                         val direction = if (
                             type == Telephony.Sms.MESSAGE_TYPE_SENT ||
@@ -456,7 +637,7 @@ class BridgeForegroundService : Service() {
                             type == Telephony.Sms.MESSAGE_TYPE_QUEUED
                         ) "outgoing" else "incoming"
 
-                        val contactName = BridgeConfig.lookupContactName(this, address)
+                        val contactName = resolveNameFast(contactLookup, address)
 
                         arr.put(JSONObject().apply {
                             put("id", "android-sms-$rowId")
@@ -486,6 +667,91 @@ class BridgeForegroundService : Service() {
         }
     }
 
+    private fun syncCallsToServer(ws: WebSocket, limit: Int) {
+        if (ActivityCompat.checkSelfPermission(this, Manifest.permission.READ_CALL_LOG) != PackageManager.PERMISSION_GRANTED) {
+            return
+        }
+        syncExecutor.execute {
+            try {
+                val isoFmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
+                    timeZone = TimeZone.getTimeZone("UTC")
+                }
+                val accountSlotMap = buildPhoneAccountIdToSlotMap()
+                val contactLookup = buildLocalContactsLookupMap()
+                val arr = JSONArray()
+
+                contentResolver.query(
+                    CallLog.Calls.CONTENT_URI,
+                    arrayOf(
+                        CallLog.Calls._ID,
+                        CallLog.Calls.NUMBER,
+                        CallLog.Calls.CACHED_NAME,
+                        CallLog.Calls.TYPE,
+                        CallLog.Calls.DATE,
+                        CallLog.Calls.DURATION,
+                        CallLog.Calls.PHONE_ACCOUNT_ID
+                    ),
+                    null,
+                    null,
+                    "${CallLog.Calls.DATE} DESC"
+                )?.use { cursor ->
+                    val idIdx = cursor.getColumnIndex(CallLog.Calls._ID)
+                    val numIdx = cursor.getColumnIndex(CallLog.Calls.NUMBER)
+                    val nameIdx = cursor.getColumnIndex(CallLog.Calls.CACHED_NAME)
+                    val typeIdx = cursor.getColumnIndex(CallLog.Calls.TYPE)
+                    val dateIdx = cursor.getColumnIndex(CallLog.Calls.DATE)
+                    val durIdx = cursor.getColumnIndex(CallLog.Calls.DURATION)
+                    val accIdx = cursor.getColumnIndex(CallLog.Calls.PHONE_ACCOUNT_ID)
+
+                    var count = 0
+                    while (cursor.moveToNext() && count < limit) {
+                        val rowId = if (idIdx >= 0) cursor.getLong(idIdx) else count.toLong()
+                        val rawNumber = if (numIdx >= 0) cursor.getString(numIdx)?.trim() else null
+                        val number = rawNumber?.takeIf { it.isNotEmpty() } ?: "شماره ناشناس"
+                        val cachedName = if (nameIdx >= 0) cursor.getString(nameIdx)?.trim() else null
+                        val callType = if (typeIdx >= 0) cursor.getInt(typeIdx) else CallLog.Calls.INCOMING_TYPE
+                        val dateMs = if (dateIdx >= 0) cursor.getLong(dateIdx) else System.currentTimeMillis()
+                        val durationSec = if (durIdx >= 0) cursor.getInt(durIdx).coerceAtLeast(0) else 0
+                        val accountId = if (accIdx >= 0) cursor.getString(accIdx) else null
+                        val simSlot = if (!accountId.isNullOrBlank()) accountSlotMap[accountId] else null
+
+                        val (direction, status) = when (callType) {
+                            CallLog.Calls.OUTGOING_TYPE -> "outgoing" to "ended"
+                            CallLog.Calls.MISSED_TYPE -> "missed" to "missed"
+                            CallLog.Calls.REJECTED_TYPE -> "incoming" to "rejected"
+                            CallLog.Calls.BLOCKED_TYPE -> "missed" to "rejected"
+                            else -> "incoming" to "ended"
+                        }
+
+                        val contactName = resolveNameFast(contactLookup, number, cachedName)
+
+                        arr.put(JSONObject().apply {
+                            put("id", "android-call-$rowId")
+                            put("number", number)
+                            if (!contactName.isNullOrBlank()) put("contactName", contactName)
+                            put("direction", direction)
+                            put("status", status)
+                            put("startedAt", isoFmt.format(Date(dateMs)))
+                            put("durationSec", durationSec)
+                            if (simSlot != null) put("simSlot", simSlot)
+                        })
+                        count += 1
+                    }
+                }
+
+                val frame = JSONObject().apply {
+                    put("event", "calls:bulk_sync")
+                    put("payload", JSONObject().apply {
+                        put("calls", arr)
+                    })
+                }
+                ws.send(frame.toString())
+                emitStatus(true, "همگام‌سازی ${arr.length()} تماس اخیر انجام شد")
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     private fun handleIncomingFrame(ws: WebSocket, text: String) {
         try {
             val root = JSONObject(text)
@@ -500,6 +766,9 @@ class BridgeForegroundService : Service() {
                 }
                 if (scope == "messages" || scope == "all") {
                     syncMessagesToServer(ws, limit)
+                }
+                if (scope == "calls" || scope == "all") {
+                    syncCallsToServer(ws, limit.coerceAtLeast(100))
                 }
                 return
             }
@@ -609,7 +878,6 @@ class BridgeForegroundService : Service() {
                         request: String,
                         failureCode: Int
                     ) {
-                        // Fallback to native ACTION_CALL (supports MMI codes like *#06# and some dual-SIM ROMs)
                         val launched = launchActionCallIntent(to, simSlot)
                         val msg = if (launched) {
                             "کد دستوری روی سیم $simSlot در گوشی اندروید اجرا شد (پاسخ متنی اپراتور در برخی دستگاه‌ها روی صفحه اندروید نمایش داده می‌شود)."
@@ -713,7 +981,7 @@ class BridgeForegroundService : Service() {
             PendingIntent.FLAG_IMMUTABLE
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("هم‌صدا فعال است")
+            .setContentTitle("هم‌صدا در پس‌زمینه فعال است")
             .setContentText(text)
             .setSmallIcon(android.R.drawable.stat_sys_phone_call)
             .setContentIntent(pendingIntent)
